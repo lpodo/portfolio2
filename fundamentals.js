@@ -1112,8 +1112,7 @@ function fundRenderChart(_, container) {
       return;
     }
     // Add today's live point (only for non-1d) using the ticker's current price
-    var pos = (typeof positions !== 'undefined' && positions) ? positions.find(function(p) { return p.ticker === ticker; }) : null;
-    var live = (pos && getPositionCurrent(pos) != null) ? getPositionCurrent(pos) : null;
+    var live = getTickerLivePrice(ticker);
     var allPts = (range !== '1d' && live != null) ? fundAppendChartTodayPoint(points, live) : points;
 
     // Period summary: first → last absolute values, plus Δ
@@ -1605,11 +1604,8 @@ function buildFundamentalsTargetsTable(tickers, currentMode, targetWindow) {
   var rows = '';
   for (var i = 0; i < tickers.length; i++) {
     var ticker = tickers[i];
-    var pos = (typeof positions !== 'undefined' && positions)
-      ? positions.find(function(p) { return p.ticker === ticker; })
-      : null;
-    var live = pos ? (currentMode === 'reg' ? getPositionRegularMarketPrice(pos) : getPositionCurrent(pos)) : null;
-    if (live == null && pos) live = getPositionCurrent(pos);
+    var live = getTickerLivePrice(ticker, currentMode === 'reg');
+    if (live == null) live = getTickerLivePrice(ticker);
 
     var cellInfo = fundTickerCellAndExpanded(ticker, TD_TICKER, 8);
 

@@ -479,6 +479,21 @@ function getTickerCurrentPrice(ticker) {
   return getTickerMeta(ticker, 'current');
 }
 
+// The ticker's market price for views about the ticker rather than a lot —
+// its chart, its fundamentals: the live price, or with `regular` the
+// regular-session one. Never a position's price: when a lot of the ticker is
+// sold, that is its sale price. Null for a ticker left only in realized (or
+// foreign) portfolios, which price refresh skips — the stored price is stale.
+function getTickerLivePrice(ticker, regular) {
+  var refreshed = Object.keys(portfolios).some(function(pid) {
+    var pf = portfolios[pid];
+    return pf && !pf.archive && !pf.foreign
+      && (pf.positions || []).some(function(p) { return p.ticker === ticker; });
+  });
+  if (!refreshed) return null;
+  return getTickerMeta(ticker, regular ? 'regularMarketPrice' : 'current');
+}
+
 // ── ISIN (thin wrappers over tickerData[ticker].isin) ──────────────────────
 // Three states: string ISIN | 'UNRESOLVED*' marker | absent (falsy).
 // Yahoo lookup fires only when falsy — UNRESOLVED and known ISIN don't re-query.
