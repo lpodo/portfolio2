@@ -419,12 +419,15 @@ In Summary, the dropdown menu → CHART shows two modes selectable via a green d
 
 ### P&L History
 
-Menu → **HISTORY** in both Σ SUMMARY (stocks) and the realized Σ SUMMARY — the same chart in both. It plots the [daily snapshots](#daily-snapshots) the worker records after each New York close, in USD:
+Menu → **HISTORY** in both Σ SUMMARY (stocks) and the realized Σ SUMMARY — the same chart in both. It plots the [daily snapshots](#daily-snapshots) the worker records after each New York close, in USD. Three modes, chosen on the right:
 
-- **Area** — realized P&L (sale proceeds − cost), filled from zero.
-- **Line** — total P&L: realized + unrealized. The gap between line and area is the unrealized part. The line is green above the area and red where it dips below it — where unrealized P&L is negative — changing colour exactly at the crossing.
+- **STOCKS** — realized stock P&L as an area from zero; the line is total stock P&L, realized + unrealized. The gap between line and area is the unrealized part.
+- **ALL** — the realized summary's GRAND TOTAL as a stack: realized stocks, then BONDS & CASH (bonds' BODY P&L plus CASH NET) as one area. The line adds unrealized stocks on top. Positive layers stack up from zero, negative ones down.
+- **UNREALIZED** — unrealized stock P&L alone, as a line.
 
-Ranges **1M · 3M · 6M · 1Y · ALL** (remembered; ALL by default). The legend gives the latest day's TOTAL, REALIZED and UNREALIZED, its date, and ↻ to reload. Snapshots cover all stocks, so the filter doesn't apply. The history is fetched from the worker and kept for ten minutes; if the worker can't be reached, the last copy loaded on this device is shown. Requires Cloudflare KV and `WORKER_ENC_KEY` on the worker.
+The line is green, and red where unrealized P&L is negative — below the stack in STOCKS and ALL, below zero in UNREALIZED — changing colour exactly at the crossing.
+
+Ranges **1M · 3M · 6M · 1Y · MAX**; mode and range are remembered (STOCKS and MAX by default). The legend gives the latest day's figures for the mode, its date, and ↻ to reload. Snapshots cover all stocks, so the filter doesn't apply. The history is fetched from the worker and kept for ten minutes; if the worker can't be reached, the last copy loaded on this device is shown. Requires Cloudflare KV and `WORKER_ENC_KEY` on the worker.
 
 ## Position sets
 
@@ -958,7 +961,7 @@ Notification state is diffed against the previous run: only alerts that newly st
 
 ### Daily snapshots
 
-Once a day, after the New York close, the worker records the total **value** and **cost** of active and realized stocks, in USD. P&L and return are derived (`value − cost`) rather than stored.
+Once a day, after the New York close, the worker records the total **value** and **cost** of active and realized stocks, and the realized bonds' BODY P&L and CASH NET, in USD. Stock P&L and return are derived (`value − cost`) rather than stored.
 
 **Holdings digest.** The worker can't read the encrypted portfolio, and shouldn't need the app's rules, so with every KV save the app sends a short digest alongside the blob (built by `holdingsCloudPayload`, under the same rules as Σ SUMMARY):
 
@@ -967,12 +970,16 @@ Once a day, after the New York close, the worker records the total **value** and
   "v": 1,
   "builtAt": "2026-11-15T18:20:31.000Z",
   "active":   [{ "ticker": "NVDA", "currency": "USD", "qty": 120, "cost": 15234.50 }],
-  "realized": [{ "currency": "EUR", "proceeds": 8000.00, "cost": 7600.00 }]
+  "realized": [{ "currency": "EUR", "proceeds": 8000.00, "cost": 7600.00 }],
+  "bonds":    [{ "currency": "EUR", "body": -420.00 }],
+  "cash":     [{ "currency": "USD", "net": 3150.00 }]
 }
 ```
 
 - **active** — one line per ticker and currency: unsold lots with `qty > 0` from regular portfolios, merged across portfolios; `cost` = Σ `qty × entry`.
 - **realized** — one line per sale currency: every lot in realized portfolios plus sold lots still in regular ones; `proceeds` = Σ `qty × sell price`.
+- **bonds** — one line per bond currency: BODY P&L of realized bond lots, as GRAND TOTAL counts it. Coupons and deposit interest stay out; they arrive as cash entries.
+- **cash** — one line per entry currency: the sum of all cash entries (CASH NET).
 - Watchlists and foreign portfolios are left out; the filter is ignored. Amounts stay in their own currencies, converted at each day's rate, as Σ SUMMARY converts at today's.
 
 **The snapshot.** From 16:10 New York time, once per New York date:
@@ -980,14 +987,18 @@ Once a day, after the New York close, the worker records the total **value** and
 1. Fetch the regular-session close of every ticker and the USD rate of every other currency — the close, not an after-hours price. Closes come 50 to a request through Yahoo's quote endpoint (with the cookie and crumb the fundamentals use), so a 70-ticker portfolio costs a few requests; anything the batch leaves out is asked one by one. What doesn't fit one tick's budget carries over to the next.
 2. If any close failed, retry every 30 minutes. From 20:00 a missing close takes the last known one and the ticker is listed as `stale`; one never priced is left out of value and cost and listed as `missing`.
 3. Check that a market traded: at least one close must be later than the latest close the previous snapshot saw. Weekends and holidays, in any time zone, are skipped with no calendar. The first snapshot is taken unconditionally.
-4. Value: active `Σ qty × close × fx` and `Σ cost × fx`; realized `Σ proceeds × fx` and `Σ cost × fx`. Write the day.
+4. Value: active `Σ qty × close × fx` and `Σ cost × fx`; realized `Σ proceeds × fx` and `Σ cost × fx`; bonds `Σ body × fx`; cash `Σ net × fx`. Write the day.
 
 ```json
 { "v": 1, "days": { "2026-11-13": {
   "active":   { "value": 254310.22, "cost": 201000.00 },
-  "realized": { "value": 60890.10,  "cost": 49800.00 }
+  "realized": { "value": 60890.10,  "cost": 49800.00 },
+  "bonds":    { "pnl": -462.00 },
+  "cash":     { "pnl": 3150.00 }
 } } }
 ```
+
+Days recorded before bonds and cash entered the snapshot were filled once with the first values seen.
 
 The snapshot shares the cron with the alert checks. A tick that fetches closes skips the alerts, which resume five minutes later.
 
@@ -997,7 +1008,7 @@ The snapshot shares the cron with the alert checks. A tick that fetches closes s
 
 The worker is protected by a secret token passed in the `X-API-Token` request header. The token is stored as a Cloudflare Secret under `API_TOKEN`, so it can't be read back from the dashboard. To rotate: update `API_TOKEN` in Cloudflare → Settings → Variables and Secrets → Secret, then update it in the app settings.
 
-Web Push requires a VAPID key pair: `VAPID_PUBLIC_KEY` as a plaintext Variable (it's served to clients via `/api/push/key` anyway) and `VAPID_PRIVATE_KEY` as a Secret (used to sign pushes; if unset, checks still run but nothing is sent). An optional `VAPID_SUBJECT` supplies the contact address push services expect.
+Web Push requires a VAPID key pair, both Secrets: `VAPID_PUBLIC_KEY` (served to clients via `/api/push/key`) and `VAPID_PRIVATE_KEY` (signs pushes; if unset, checks still run but nothing is sent). An optional `VAPID_SUBJECT` Secret supplies the contact address push services expect.
 
 `WORKER_ENC_KEY` (Secret, any long random string) seals what the worker stores for itself — currently the [daily snapshot](#daily-snapshots) data. Each use gets its own key, derived with HKDF from this one secret with the use as its label. Your ENC KEY is not involved and never leaves your devices. Changing `WORKER_ENC_KEY` makes everything sealed with the old value unreadable; the history is then left untouched rather than overwritten, and can be brought back from a **BACKUP HISTORY** file (see [Backup & Restore](#backup--restore)).
 

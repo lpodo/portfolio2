@@ -416,7 +416,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.121';
+var APP_VERSION = 'v1.5.122';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -5579,6 +5579,10 @@ function alertsCloudPayload() {
 //   realized — one line per currency: every lot in realized portfolios plus
 //              sold lots still sitting in regular ones; proceeds = Σ qty ×
 //              sell price, cost = Σ qty × entry. Final amounts — only FX moves.
+//   bonds    — one line per currency: BODY P&L of realized bond lots, as the
+//              realized summary's GRAND TOTAL counts it. Coupons and deposit
+//              interest stay out — they arrive as cash entries.
+//   cash     — one line per currency: the sum of all cash entries (CASH NET).
 // Foreign portfolios aren't yours and are left out; the filter is ignored.
 // Amounts stay in their own currencies: Σ SUMMARY converts at today's rate,
 // so the snapshot must convert at the rate of its own day to match it.
@@ -5604,8 +5608,31 @@ function holdingsCloudPayload() {
       }
     });
   });
+  var bonds = {}, cash = {};
+  var bps = getBondPortfolios(), db = getBondsDb(), cps = getCashPortfolios();
+  Object.keys(bps).forEach(function(id) {
+    var bp = bps[id];
+    if (!bp.archive || bp.type === 'deposit') return;
+    (bp.positions || []).forEach(function(pos) {
+      if (pos.qty === 0) return;
+      var bond = db.find(function(b) { return b.id === pos.bondId; });
+      if (!bond) return;
+      var code = (bond.currency || 'USD').toUpperCase();
+      var b = bonds[code] || (bonds[code] = { currency: code, body: 0 });
+      b.body += bondClosedResult(pos, bond).body;
+    });
+  });
+  Object.keys(cps).forEach(function(id) {
+    var cp = cps[id];
+    var baseCur = (cp.currencyCode || 'USD').toUpperCase();
+    (cp.entries || []).forEach(function(e) {
+      var code = (e.currency || baseCur).toUpperCase();
+      var c = cash[code] || (cash[code] = { currency: code, net: 0 });
+      c.net += e.amount;
+    });
+  });
   function vals(o) { return Object.keys(o).sort().map(function(k) { return o[k]; }); }
-  return { v: 1, builtAt: new Date().toISOString(), active: vals(active), realized: vals(realized) };
+  return { v: 1, builtAt: new Date().toISOString(), active: vals(active), realized: vals(realized), bonds: vals(bonds), cash: vals(cash) };
 }
 
 function quickAddAlert(ticker) {
@@ -9023,15 +9050,22 @@ function loadChartData(range) {
 
 // ── P&L history chart ───────────────────────────────────────────────────────
 // What the worker records once a day after the New York close (see Daily
-// snapshots): value and cost of active and realized stocks, in USD. Drawn as
-// realized P&L — a filled area from zero — under a line of total P&L
-// (realized + unrealized), so the gap between the two is the unrealized part.
+// snapshots), in USD. Three modes:
+//   STOCKS     — realized stock P&L as an area from zero, under a line of
+//                total stock P&L (realized + unrealized): the gap between
+//                the two is the unrealized part.
+//   ALL        — the realized summary's GRAND TOTAL as a stack: realized
+//                stocks, then bonds' BODY P&L and CASH NET as one area; the
+//                line adds unrealized stocks on top.
+//   UNREALIZED — unrealized stock P&L alone, as a line.
 // The same chart in Σ SUMMARY and REALIZED SUMMARY; the filter doesn't apply.
 var _pnlHistory = null;            // { days, at } — last loaded copy
 var PNL_HISTORY_TTL_MS = 10 * 60 * 1000;
 var PNL_HISTORY_RANGES = ['1mo', '3mo', '6mo', '1y', 'all'];
 var PNL_HISTORY_DAYS = { '1mo': 31, '3mo': 92, '6mo': 183, '1y': 366 };
+var PNL_HISTORY_MODES = ['stocks', 'all', 'unrealized'];
 var PNL_REALIZED_COLOR = '#5b9cf6';
+var PNL_OTHER_COLOR = '#f6c15b';
 
 function getPnlHistoryRange() {
   try { var r = localStorage.getItem('pt_pnl_history_range'); if (PNL_HISTORY_RANGES.indexOf(r) !== -1) return r; } catch (e) {}
@@ -9040,6 +9074,18 @@ function getPnlHistoryRange() {
 function setPnlHistoryRange(r) {
   try { localStorage.setItem('pt_pnl_history_range', r); } catch (e) {}
   render();
+}
+function getPnlHistoryMode() {
+  try { var m = localStorage.getItem('pt_pnl_history_mode'); if (PNL_HISTORY_MODES.indexOf(m) !== -1) return m; } catch (e) {}
+  return 'stocks';
+}
+function setPnlHistoryMode(m) {
+  try { localStorage.setItem('pt_pnl_history_mode', m); } catch (e) {}
+  render();
+}
+function togglePnlHistoryModeMenu() {
+  var m = document.getElementById('pnlHistoryModeMenu');
+  if (m) m.style.display = m.style.display === 'none' ? '' : 'none';
 }
 
 // Days from the worker, kept for a few minutes: the history changes once a
@@ -9063,59 +9109,88 @@ function reloadPnlHistory() { _pnlHistory = null; render(); }
 
 function renderPnlHistoryView(area) {
   var rng = getPnlHistoryRange();
+  var mode = getPnlHistoryMode();
   area.innerHTML = '<div style="padding:8px 0 4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">'
     + PNL_HISTORY_RANGES.map(function(r) {
         var active = rng === r;
-        return '<button onclick="setPnlHistoryRange(&apos;' + r + '&apos;)" style="font-size:9px;letter-spacing:1px;padding:4px 6px;border:1px solid ' + (active ? 'var(--green)' : 'var(--border)') + ';background:' + (active ? 'var(--bg2)' : 'var(--bg)') + ';color:' + (active ? 'var(--green)' : 'var(--dim)') + ';cursor:pointer;font-family:var(--font)">' + r.toUpperCase().replace('MO', 'M') + '</button>';
+        // The whole history is MAX: ALL is taken by a mode on the same row.
+        return '<button onclick="setPnlHistoryRange(&apos;' + r + '&apos;)" style="font-size:9px;letter-spacing:1px;padding:4px 6px;border:1px solid ' + (active ? 'var(--green)' : 'var(--border)') + ';background:' + (active ? 'var(--bg2)' : 'var(--bg)') + ';color:' + (active ? 'var(--green)' : 'var(--dim)') + ';cursor:pointer;font-family:var(--font)">' + (r === 'all' ? 'MAX' : r.toUpperCase().replace('MO', 'M')) + '</button>';
       }).join('')
+    + '<div style="flex:1"></div>'
+    + '<div style="position:relative">'
+    + '<button onclick="togglePnlHistoryModeMenu()" style="font-size:9px;letter-spacing:1px;padding:4px 8px;border:1px solid var(--green);background:var(--bg2);color:var(--green);cursor:pointer;font-family:var(--font)">' + mode.toUpperCase() + '</button>'
+    + '<div id="pnlHistoryModeMenu" style="display:none;position:absolute;right:0;top:100%;background:var(--bg2);border:1px solid var(--border);z-index:100;min-width:120px">'
+    + PNL_HISTORY_MODES.map(function(m) {
+        return '<div onclick="setPnlHistoryMode(&apos;' + m + '&apos;)" style="padding:10px 14px;cursor:pointer;font-size:11px;letter-spacing:2px;color:' + (mode === m ? 'var(--green)' : 'var(--bright)') + '">' + m.toUpperCase() + '</div>';
+      }).join('')
+    + '</div></div>'
     + '</div>'
     + '<div id="chartArea" style="min-height:200px;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:11px">Loading...</div>';
   loadPnlHistory(false).then(function(days) {
-    drawPnlHistoryChart(days, rng);
+    drawPnlHistoryChart(days, rng, mode);
   }).catch(function(err) {
     var el = document.getElementById('chartArea');
     if (el) el.innerHTML = '<span style="color:var(--red)">' + (err && err.message || err) + '</span>';
   });
 }
 
-// Days within the range, oldest first, as P&L series.
+// Days within the range, oldest first, as P&L series. `other` is bonds' BODY
+// P&L plus CASH NET; a day recorded without them counts them as zero.
 function pnlHistorySeries(days, rng) {
   var dates = Object.keys(days || {}).sort();
   if (PNL_HISTORY_DAYS[rng]) {
     var cutoff = new Date(Date.now() - PNL_HISTORY_DAYS[rng] * 86400000).toISOString().slice(0, 10);
     dates = dates.filter(function(d) { return d >= cutoff; });
   }
-  var realized = [], unrealized = [], total = [];
+  var realized = [], other = [], unrealized = [];
   dates.forEach(function(d) {
     var day = days[d];
-    var r = day.realized.value - day.realized.cost;
-    var u = day.active.value - day.active.cost;
-    realized.push(r); unrealized.push(u); total.push(r + u);
+    realized.push(day.realized.value - day.realized.cost);
+    unrealized.push(day.active.value - day.active.cost);
+    other.push((day.bonds ? day.bonds.pnl : 0) + (day.cash ? day.cash.pnl : 0));
   });
-  return { dates: dates, realized: realized, unrealized: unrealized, total: total };
+  return { dates: dates, realized: realized, other: other, unrealized: unrealized };
 }
 
-function pnlHistoryLegendHtml(s) {
-  var i = s.dates.length - 1;
-  var lineColor = pnlHistoryLineColor(s.unrealized[i]);
-  function money(v) { return '<span class="' + (v >= 0 ? 'pos' : 'neg') + '">' + (v < 0 ? '&minus;' : '') + '$' + fmtK(Math.abs(v)) + '</span>'; }
-  var item = 'display:inline-flex;align-items:center;gap:5px;white-space:nowrap';
-  return '<div style="font-size:10px;letter-spacing:1px;color:var(--dim);margin-top:6px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 14px">'
-    + '<span style="' + item + '"><span style="display:inline-block;width:14px;height:2px;background:' + lineColor + '"></span>TOTAL ' + money(s.total[i]) + '</span>'
-    + '<span style="' + item + '"><span style="display:inline-block;width:10px;height:10px;background:' + PNL_REALIZED_COLOR + ';opacity:0.45"></span>REALIZED ' + money(s.realized[i]) + '</span>'
-    + '<span style="' + item + '">UNREALIZED ' + money(s.unrealized[i]) + '</span>'
-    + '<span style="' + item + '">' + s.dates[i] + '</span>'
-    + '<span onclick="reloadPnlHistory()" title="Reload history" style="cursor:pointer;font-size:14px;color:var(--dim);line-height:1">&#8635;</span>'
-    + '</div>';
+// What each mode draws: the stacked areas (bottom first) and the line, whose
+// colour follows the sign of `colorBy`.
+function pnlHistoryPlan(s, mode) {
+  var n = s.dates.length, line = [], i;
+  if (mode === 'unrealized') {
+    return { areas: [], line: s.unrealized, colorBy: s.unrealized };
+  }
+  var areas = [{ values: s.realized, color: PNL_REALIZED_COLOR }];
+  if (mode === 'all') areas.push({ values: s.other, color: PNL_OTHER_COLOR });
+  for (i = 0; i < n; i++) {
+    line.push(s.realized[i] + s.unrealized[i] + (mode === 'all' ? s.other[i] : 0));
+  }
+  return { areas: areas, line: line, colorBy: s.unrealized };
 }
 
-// The total line is red only where it runs below the area — where unrealized
-// P&L is negative — and green elsewhere, whatever the sign of the total. A
-// segment that crosses the area's edge is split where unrealized hits zero,
-// so the colour changes exactly at the crossing.
+// A stack with signs: each day, positive layers pile up from zero and
+// negative ones hang down from it, so a loss never sits on top of a gain.
+// Returns per layer the bottom and top edge of every day.
+function pnlHistoryStack(areas, n) {
+  var pos = [], neg = [], out = [], i;
+  for (i = 0; i < n; i++) { pos.push(0); neg.push(0); }
+  areas.forEach(function(a) {
+    var lo = [], hi = [];
+    for (i = 0; i < n; i++) {
+      var v = a.values[i];
+      if (v >= 0) { lo.push(pos[i]); hi.push(pos[i] + v); pos[i] += v; }
+      else { hi.push(neg[i]); lo.push(neg[i] + v); neg[i] += v; }
+    }
+    out.push({ lo: lo, hi: hi, color: a.color });
+  });
+  return out;
+}
+
+// The line is red only where its colour basis is negative — in STOCKS and
+// ALL, where unrealized P&L takes it below the stack; in UNREALIZED, below
+// zero. A segment crossing the boundary is split where the basis hits zero.
 var PNL_LINE_UP = '#00c48c', PNL_LINE_DOWN = '#e05c5c';
 function pnlHistoryLineColor(u) { return u < 0 ? PNL_LINE_DOWN : PNL_LINE_UP; }
-function pnlHistoryTotalLineSvg(s, xp, yp) {
+function pnlHistoryLineSvg(values, colorBy, xp, yp) {
   var runs = [];            // [{ color, pts: ['x,y', ...] }]
   function add(color, x, y) {
     var last = runs[runs.length - 1];
@@ -9125,22 +9200,50 @@ function pnlHistoryTotalLineSvg(s, xp, yp) {
     var start = last ? [last.pts[last.pts.length - 1]] : [];
     runs.push({ color: color, pts: start.concat(pt) });
   }
-  var n = s.total.length;
-  add(pnlHistoryLineColor(s.unrealized[0]), xp(0), yp(s.total[0]));
+  var n = values.length;
+  add(pnlHistoryLineColor(colorBy[0]), xp(0), yp(values[0]));
   for (var i = 1; i < n; i++) {
-    var u0 = s.unrealized[i - 1], u1 = s.unrealized[i];
+    var u0 = colorBy[i - 1], u1 = colorBy[i];
     if ((u0 < 0) !== (u1 < 0) && u0 !== u1) {
       var t = u0 / (u0 - u1);
-      add(pnlHistoryLineColor(u0), xp(i - 1 + t), yp(s.total[i - 1] + (s.total[i] - s.total[i - 1]) * t));
+      add(pnlHistoryLineColor(u0), xp(i - 1 + t), yp(values[i - 1] + (values[i] - values[i - 1]) * t));
     }
-    add(pnlHistoryLineColor(u1), xp(i), yp(s.total[i]));
+    add(pnlHistoryLineColor(u1), xp(i), yp(values[i]));
   }
   return runs.map(function(r) {
     return '<polyline points="' + r.pts.join(' ') + '" fill="none" stroke="' + r.color + '" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>';
   }).join('');
 }
 
-function drawPnlHistoryChart(days, rng) {
+function pnlHistoryLegendHtml(s, mode) {
+  var i = s.dates.length - 1;
+  var plan = pnlHistoryPlan(s, mode);
+  var lineColor = pnlHistoryLineColor(plan.colorBy[i]);
+  function money(v) { return '<span class="' + (v >= 0 ? 'pos' : 'neg') + '">' + (v < 0 ? '&minus;' : '') + '$' + fmtK(Math.abs(v)) + '</span>'; }
+  var item = 'display:inline-flex;align-items:center;gap:5px;white-space:nowrap';
+  function lineKey(label, v) { return '<span style="' + item + '"><span style="display:inline-block;width:14px;height:2px;background:' + lineColor + '"></span>' + label + ' ' + money(v) + '</span>'; }
+  function areaKey(label, color, v) { return '<span style="' + item + '"><span style="display:inline-block;width:10px;height:10px;background:' + color + ';opacity:0.45"></span>' + label + ' ' + money(v) + '</span>'; }
+  var keys;
+  if (mode === 'unrealized') {
+    keys = lineKey('UNREALIZED', s.unrealized[i]);
+  } else if (mode === 'all') {
+    keys = lineKey('TOTAL', plan.line[i])
+      + areaKey('STOCKS', PNL_REALIZED_COLOR, s.realized[i])
+      + areaKey('BONDS &amp; CASH', PNL_OTHER_COLOR, s.other[i])
+      + '<span style="' + item + '">UNREALIZED ' + money(s.unrealized[i]) + '</span>';
+  } else {
+    keys = lineKey('TOTAL', plan.line[i])
+      + areaKey('REALIZED', PNL_REALIZED_COLOR, s.realized[i])
+      + '<span style="' + item + '">UNREALIZED ' + money(s.unrealized[i]) + '</span>';
+  }
+  return '<div style="font-size:10px;letter-spacing:1px;color:var(--dim);margin-top:6px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 14px">'
+    + keys
+    + '<span style="' + item + '">' + s.dates[i] + '</span>'
+    + '<span onclick="reloadPnlHistory()" title="Reload history" style="cursor:pointer;font-size:14px;color:var(--dim);line-height:1">&#8635;</span>'
+    + '</div>';
+}
+
+function drawPnlHistoryChart(days, rng, mode) {
   var el = document.getElementById('chartArea');
   if (!el) return;
   var s = pnlHistorySeries(days, rng);
@@ -9153,25 +9256,34 @@ function drawPnlHistoryChart(days, rng) {
   }
   el.style.display = 'block';
   if (n === 1) {
-    el.innerHTML = '<div style="text-align:center;padding:30px 0 4px;font-size:11px">One day recorded &mdash; the chart starts from the second</div>' + pnlHistoryLegendHtml(s);
+    el.innerHTML = '<div style="text-align:center;padding:30px 0 4px;font-size:11px">One day recorded &mdash; the chart starts from the second</div>' + pnlHistoryLegendHtml(s, mode);
     return;
   }
+
+  var plan = pnlHistoryPlan(s, mode);
+  var stack = pnlHistoryStack(plan.areas, n);
 
   var W = el.offsetWidth || 340;
   var H = 220;
   var padL = 62, padR = 12, padT = 16, padB = 32;
   var w = W - padL - padR, h = H - padT - padB;
-  // Zero always in view: the area is drawn from it.
-  var minV = Math.min.apply(null, [0].concat(s.realized, s.total));
-  var maxV = Math.max.apply(null, [0].concat(s.realized, s.total));
+  // Zero always in view: the areas are drawn from it.
+  var all = [0].concat(plan.line);
+  stack.forEach(function(l) { all = all.concat(l.lo, l.hi); });
+  var minV = Math.min.apply(null, all);
+  var maxV = Math.max.apply(null, all);
   var range = maxV - minV || 1;
   minV -= range * 0.05; maxV += range * 0.05; range = maxV - minV;
   function xp(i) { return padL + i / (n - 1) * w; }
   function yp(v) { return padT + (1 - (v - minV) / range) * h; }
   var y0 = yp(0);
 
-  var realizedPts = s.realized.map(function(v, i) { return xp(i) + ',' + yp(v); }).join(' ');
-  var totalLine = pnlHistoryTotalLineSvg(s, xp, yp);
+  var areasSvg = stack.map(function(l) {
+    var top = l.hi.map(function(v, i) { return xp(i) + ',' + yp(v); });
+    var bottom = l.lo.map(function(v, i) { return xp(i) + ',' + yp(v); }).reverse();
+    return '<polygon points="' + top.concat(bottom).join(' ') + '" fill="' + l.color + '" fill-opacity="0.28" stroke="none"/>';
+  }).join('');
+  var lineSvg = pnlHistoryLineSvg(plan.line, plan.colorBy, xp, yp);
 
   var yTicks = '';
   for (var k = 0; k <= 4; k++) {
@@ -9195,12 +9307,11 @@ function drawPnlHistoryChart(days, rng) {
   el.innerHTML = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">'
     + yTicks
     + '<line x1="' + padL + '" x2="' + (padL + w) + '" y1="' + y0 + '" y2="' + y0 + '" stroke="#6a7a8a" stroke-width="1"/>'
-    + '<polygon points="' + xp(0) + ',' + y0 + ' ' + realizedPts + ' ' + xp(n - 1) + ',' + y0 + '" fill="' + PNL_REALIZED_COLOR + '" fill-opacity="0.28" stroke="none"/>'
-    + '<polyline points="' + realizedPts + '" fill="none" stroke="' + PNL_REALIZED_COLOR + '" stroke-width="1" stroke-opacity="0.7"/>'
-    + totalLine
+    + areasSvg
+    + lineSvg
     + xTicks
     + '</svg>'
-    + pnlHistoryLegendHtml(s);
+    + pnlHistoryLegendHtml(s, mode);
 }
 
 function renderChart(timestamps, values, baseSym, baseCode2, label) {
@@ -10391,23 +10502,11 @@ function render() {
           if (pos.qty === 0) return;
           var bond = bondsDb.find(function(b) { return b.id === pos.bondId; });
           if (!bond) return;
-          var isSold = !!pos.sold;
           if (endedBeforeSellFilter(bondPosEndDate(pos))) return;
-          var dirtyPrice = pos.cleanPrice / 100 * bond.parValue + pos.accruedInterest;
-          var positionValue = pos.qty * dirtyPrice;
-          var endCleanPrice = isSold ? pos.sellCleanPrice : 100;
-          var endAccruedInterest = isSold ? pos.sellAccruedInterest : 0;
-          var endDate = isSold ? pos.sellDate : bond.maturityDate;
-          var dirtyEnd = endCleanPrice / 100 * bond.parValue + endAccruedInterest;
-          var intervalMonths = Math.round(12 / bond.couponFrequency);
-          var purchase = new Date(pos.purchaseDate);
-          var endD = new Date(endDate);
-          var d = new Date(bond.maturityDate);
-          var count = 0;
-          while (d > purchase) { if (d <= endD) count++; d.setMonth(d.getMonth() - intervalMonths); }
-          var couponPrice = bond.parValue * bond.nominalYield / bond.couponFrequency;
-          var couponIncome = couponPrice * count * pos.qty;
-          var bodyPL = (dirtyEnd - dirtyPrice) * pos.qty;
+          var res = bondClosedResult(pos, bond);
+          var positionValue = res.value;
+          var couponIncome = res.coupon;
+          var bodyPL = res.body;
           var totalProfit = couponIncome + bodyPL;
           var posRateToUSD = bond.currency === 'USD' ? 1 : (archFxRates[bond.currency] || 1);
           var vUSD = positionValue * posRateToUSD;

@@ -203,7 +203,8 @@ export default {
         let holdings = null;
         try { holdings = await kvGetSealed(env, HOLDINGS_PREFIX + kvKey, 'holdings'); } catch {}
         const holdingsInfo = holdings
-          ? { builtAt: holdings.builtAt || null, active: (holdings.active || []).length, realized: (holdings.realized || []).length }
+          ? { builtAt: holdings.builtAt || null, active: (holdings.active || []).length, realized: (holdings.realized || []).length,
+              bonds: holdings.bonds ? holdings.bonds.length : null, cash: holdings.cash ? holdings.cash.length : null }
           : null;
 
         if (url.pathname === '/api/snapshots/preview') {
@@ -1273,7 +1274,9 @@ async function kvGetSealed(env, name, purpose) {
 // the closing price and the day's FX rate, the way Σ SUMMARY does on screen:
 //   active   value = Σ qty × close × fx      cost = Σ cost × fx
 //   realized value = Σ proceeds × fx         cost = Σ cost × fx
-// all in USD. P&L and return aren't stored: they're value − cost.
+//   bonds    pnl   = Σ body × fx             (realized bonds' BODY P&L)
+//   cash     pnl   = Σ net × fx              (CASH NET)
+// all in USD. P&L and return of stocks aren't stored: they're value − cost.
 
 const HOLDINGS_PREFIX = 'holdings:';
 const HISTORY_PREFIX = 'history:';
@@ -1382,11 +1385,27 @@ async function snapshotOneUser(env, userKey, now, today, minute, budget) {
   const histName = HISTORY_PREFIX + userKey;
   const hist = (await kvGetSealed(env, histName, 'history')) || { v: 1, days: {} };
   hist.days[today] = day;
+  backfillRealizedOther(hist, today);
   await kvPutSealed(env, histName, 'history', hist);
 
   nextState.lastResult = Object.assign({ date: today }, day);
   await kvPutSealed(env, stateName, 'snapstate', nextState);
   return spent;
+}
+
+// Bonds and cash entered the snapshot after the history had started. Days
+// recorded before that get the first values seen — right as long as no bond
+// closed and no cash entry was made in between. Done once: a day without
+// them is filled only while no earlier day has them.
+function backfillRealizedOther(hist, today) {
+  const src = hist.days[today];
+  if (!src || !src.bonds || !src.cash) return;
+  const dates = Object.keys(hist.days).filter(d => d < today).sort();
+  if (dates.some(d => hist.days[d].bonds || hist.days[d].cash)) return;
+  for (const d of dates) {
+    hist.days[d].bonds = { pnl: src.bonds.pnl };
+    hist.days[d].cash = { pnl: src.cash.pnl };
+  }
 }
 
 // Everything that needs a close: each held ticker once, and each non-USD
@@ -1397,7 +1416,7 @@ function snapshotSymbols(holdings) {
     if (tickers.indexOf(a.ticker) === -1) tickers.push(a.ticker);
     if (a.currency !== 'USD' && currencies.indexOf(a.currency) === -1) currencies.push(a.currency);
   }
-  for (const r of holdings.realized || []) {
+  for (const r of [].concat(holdings.realized || [], holdings.bonds || [], holdings.cash || [])) {
     if (r.currency !== 'USD' && currencies.indexOf(r.currency) === -1) currencies.push(r.currency);
   }
   const fx = currencies.map(c => c + 'USD=X');
@@ -1437,6 +1456,17 @@ function valueHoldings(holdings, closeOf, isFresh) {
     active: { value: round2(av), cost: round2(ac) },
     realized: { value: round2(rv), cost: round2(rc) }
   };
+  // Present only when the digest carries them (apps from v1.5.122 on).
+  if (holdings.bonds) {
+    let b = 0;
+    for (const x of holdings.bonds) { const r = fx(x.currency); if (r != null) b += x.body * r; }
+    day.bonds = { pnl: round2(b) };
+  }
+  if (holdings.cash) {
+    let c = 0;
+    for (const x of holdings.cash) { const r = fx(x.currency); if (r != null) c += x.net * r; }
+    day.cash = { pnl: round2(c) };
+  }
   if (stale.length) day.stale = stale;
   if (missing.length) day.missing = missing;
   return day;
@@ -1556,6 +1586,9 @@ function cleanHistoryDays(days) {
     const active = pair(d.active), realized = pair(d.realized);
     if (!active || !realized) continue;
     const day = { active, realized };
+    const one = p => p && num(p.pnl) ? { pnl: p.pnl } : null;
+    if (one(d.bonds)) day.bonds = one(d.bonds);
+    if (one(d.cash)) day.cash = one(d.cash);
     const stale = list(d.stale), missing = list(d.missing);
     if (stale && stale.length) day.stale = stale;
     if (missing && missing.length) day.missing = missing;

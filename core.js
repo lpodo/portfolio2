@@ -1447,6 +1447,31 @@ function validateCurrencyCode(code, callback) {
     callback(!!(d.price && d.price > 0));
   }).catch(function() { callback(false); });
 }
+// A closed bond lot's result, in the bond's currency: what was paid (dirty),
+// the body P&L from that to the exit (sale, or par at maturity), and the
+// coupons paid in between. One place for the realized summary and the
+// holdings digest, so the snapshot's BODY P&L is the summary's.
+function bondClosedResult(pos, bond) {
+  var isSold = !!pos.sold;
+  var dirtyPrice = pos.cleanPrice / 100 * bond.parValue + pos.accruedInterest;
+  var endCleanPrice = isSold ? pos.sellCleanPrice : 100;
+  var endAccruedInterest = isSold ? pos.sellAccruedInterest : 0;
+  var endDate = isSold ? pos.sellDate : bond.maturityDate;
+  var dirtyEnd = endCleanPrice / 100 * bond.parValue + endAccruedInterest;
+  var intervalMonths = Math.round(12 / bond.couponFrequency);
+  var purchase = new Date(pos.purchaseDate);
+  var endD = new Date(endDate);
+  var d = new Date(bond.maturityDate);
+  var count = 0;
+  while (d > purchase) { if (d <= endD) count++; d.setMonth(d.getMonth() - intervalMonths); }
+  var couponPrice = bond.parValue * bond.nominalYield / bond.couponFrequency;
+  return {
+    value: pos.qty * dirtyPrice,
+    body: (dirtyEnd - dirtyPrice) * pos.qty,
+    coupon: couponPrice * count * pos.qty
+  };
+}
+
 function calcDeposit(dep, currencyCode) {
   var termYears = dep.termMonths / 12;
   var rate = dep.rate / 100;
