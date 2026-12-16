@@ -752,11 +752,18 @@ function tickerRenameScope(ticker) {
   function countSets(list) { (list || []).forEach(function(s) { if ((s.tickers || []).indexOf(ticker) !== -1) sets++; }); }
   Object.keys(portfolios).forEach(function(pid) { countSets(portfolios[pid].positionSets); });
   countSets(allPositionSets);
+  // Attributes that move: everything of the ticker's own but market data and
+  // the rename trail — an ISIN only when it's a real one, and the alerts,
+  // which live in their own store.
   var d = tickerData[ticker] || {};
-  var attrs = Object.keys(d).filter(function(k) { return TICKER_MARKET_FIELDS.indexOf(k) === -1 && k !== 'formerly'; });
+  var attrs = Object.keys(d).filter(function(k) {
+    if (TICKER_MARKET_FIELDS.indexOf(k) !== -1 || k === 'formerly' || k === 'alerts') return false;
+    if (d[k] == null || d[k] === '') return false;
+    return k !== 'isin' || isKnownIsin(d[k]);
+  });
+  if ((alertStore[ticker] || []).length) attrs.push('alerts');
   return {
-    lots: lots, sold: sold, portfolios: names, sets: sets,
-    alerts: (alertStore[ticker] || []).length, attrs: attrs,
+    lots: lots, sold: sold, portfolios: names, sets: sets, attrs: attrs,
     // Regular and realized portfolios hold stocks and ETFs only.
     needsSecurity: lots > 0 && !liveOnlyInWatchlists
   };

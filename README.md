@@ -847,7 +847,7 @@ The [daily snapshot history](#daily-snapshots) lives on the worker, sealed with 
 
 ## Ticker Rename
 
-When a company changes its symbol (HURA.TO → URA.TO), Settings → **RENAME TICKER** moves everything from the old ticker to the new one. Enter both and press **CHECK**: the new ticker is looked up, and a confirmation shows what's known about it — name, type, exchange, currency, price, previous close, market state, and lots already held under it — next to what will move: lots, portfolios, alerts, sets and attributes. A different currency or type is flagged, since it may mean a different instrument.
+When a company changes its symbol (HURA.TO → URA.TO), Settings → **RENAME TICKER** moves everything from the old ticker to the new one. Enter both and press **CHECK**: the new ticker is looked up, and a confirmation shows what's known about it — name, type, exchange, currency, price, previous close, market state, and lots already held under it — next to what will move: lots, portfolios, sets and attributes (alerts and a real ISIN among them). A different currency or type is flagged, since it may mean a different instrument.
 
 **RENAME** then:
 

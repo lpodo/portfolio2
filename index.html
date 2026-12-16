@@ -426,7 +426,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.125';
+var APP_VERSION = 'v1.5.127';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -3295,14 +3295,13 @@ function openTickerRenameConfirm(oldT, newT, q, scope) {
     + row('OLD NAME', esc(getTickerMeta(oldT, 'shortName')))
     + row('LOTS', scope.lots + (scope.sold ? ' (' + scope.sold + ' sold)' : ''))
     + row('PORTFOLIOS', esc(scope.portfolios.join(', ')))
-    + row('ALERTS', scope.alerts || null)
     + row('SETS', scope.sets || null)
     + row('ATTRIBUTES', scope.attrs.length ? esc(scope.attrs.join(', ')) : null)
     + '</div>'
     + (curDiffers || typeDiffers
         ? '<div style="color:var(--red);margin-bottom:10px;line-height:1.5">The ' + (curDiffers ? 'currency' : 'type') + ' differs — this may be a different instrument rather than a new symbol.</div>'
         : '')
-    + '<div style="color:var(--dim);margin-bottom:14px;line-height:1.5">Applies to every portfolio, realized and foreign included. Quantities, prices and dates stay as they are.</div>'
+    + '<div style="color:var(--dim);margin-bottom:14px;line-height:1.5">Applies to every portfolio, realized and foreign included. Quantities, prices, dates and attributes are kept.</div>'
     + '<div style="display:flex;gap:8px">'
     + '<button class="btn btn-green" onclick="confirmTickerRename(&apos;' + esc(oldT) + '&apos;,&apos;' + esc(newT) + '&apos;)" style="flex:1;padding:9px;font-size:11px;letter-spacing:1px">RENAME</button>'
     + '<button class="btn" onclick="document.getElementById(&apos;tickerRenameOverlay&apos;).remove()" style="flex:1;padding:9px;font-size:11px;letter-spacing:1px">CANCEL</button>'
