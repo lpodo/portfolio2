@@ -686,7 +686,7 @@ Each bond portfolio has a name and base currency. Positions are sorted by maturi
 - **Return %** = profit / positionValue × 100
 - **Annual Yield** = Return % / days held × 365
 
-Remaining coupons are calculated by stepping back from the maturity date in coupon intervals and counting payments strictly after the purchase date (accrued interest already accounts for the current period).
+Remaining coupons are calculated by stepping back from the maturity date in coupon intervals and counting payments strictly after the purchase date (accrued interest already accounts for the current period). Each coupon date is computed from the maturity date and clamped to the month's length: a bond maturing on 31 Aug pays on 28/29 Feb and 31 Aug.
 
 **Matured bonds** (maturity date ≤ today) are shown in italic with reduced opacity, with a separate MATURED VALUE totals bar. Active bonds have their own ACTIVE VALUE totals bar. If only one group exists, only that total is shown.
 

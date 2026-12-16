@@ -416,7 +416,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.122';
+var APP_VERSION = 'v1.5.123';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -1217,13 +1217,9 @@ function previewBondSell(posId) {
   var dirtyBuy = pos.cleanPrice / 100 * bond.parValue + pos.accruedInterest;
   var dirtySell = sellPrice / 100 * bond.parValue + sellAccrued;
   var bodyPLperBond = dirtySell - dirtyBuy;
-  // Count coupons in (purchaseDate, sellDate], stepping back from maturityDate
   var purchase = new Date(pos.purchaseDate);
   var endD = new Date(sellDate);
-  var intervalMonths = Math.round(12 / bond.couponFrequency);
-  var d = new Date(bond.maturityDate);
-  var count = 0;
-  while (d > purchase) { if (d <= endD) count++; d.setMonth(d.getMonth() - intervalMonths); }
+  var count = bondCouponCount(bond, pos.purchaseDate, sellDate);
   var couponAmt = bond.parValue * bond.nominalYield / bond.couponFrequency;
   var couponIncomePerBond = couponAmt * count;
   var totalProfitPerBond = bodyPLperBond + couponIncomePerBond;
@@ -1348,13 +1344,9 @@ function openBondPosDetail(posId) {
   var endAccruedInterest = isSold ? pos.sellAccruedInterest : 0;
   var endDate = isSold ? pos.sellDate : b.maturityDate;
   var dirtyEnd = endCleanPrice / 100 * b.parValue + endAccruedInterest;
-  // Count coupons in (purchaseDate, endDate], stepping back from maturityDate
-  var intervalMonths = Math.round(12 / b.couponFrequency);
   var purchase = new Date(pos.purchaseDate);
   var endD = new Date(endDate);
-  var d = new Date(b.maturityDate);
-  var couponCount = 0;
-  while (d > purchase) { if (d <= endD) couponCount++; d.setMonth(d.getMonth() - intervalMonths); }
+  var couponCount = bondCouponCount(b, pos.purchaseDate, endDate);
   var couponAmt = b.parValue * b.nominalYield / b.couponFrequency;
   var bodyPL = (dirtyEnd - dirtyPrice) * pos.qty;
   var couponIncome = couponAmt * couponCount * pos.qty;
@@ -5619,7 +5611,7 @@ function holdingsCloudPayload() {
       if (!bond) return;
       var code = (bond.currency || 'USD').toUpperCase();
       var b = bonds[code] || (bonds[code] = { currency: code, body: 0 });
-      b.body += bondClosedResult(pos, bond).body;
+      b.body += bondLotResult(pos, bond).body;
     });
   });
   Object.keys(cps).forEach(function(id) {
@@ -10503,7 +10495,7 @@ function render() {
           var bond = bondsDb.find(function(b) { return b.id === pos.bondId; });
           if (!bond) return;
           if (endedBeforeSellFilter(bondPosEndDate(pos))) return;
-          var res = bondClosedResult(pos, bond);
+          var res = bondLotResult(pos, bond);
           var positionValue = res.value;
           var couponIncome = res.coupon;
           var bodyPL = res.body;
@@ -10970,16 +10962,7 @@ function render() {
     // For HtM (active): pass maturityDate as endDate → counts all remaining coupons.
     // For sold: pass sellDate as endDate → counts only coupons actually received.
     function calcCouponsReceived(purchaseDate, endDate, maturityDate, couponFrequency) {
-      var purchase = new Date(purchaseDate);
-      var end = new Date(endDate);
-      var intervalMonths = Math.round(12 / couponFrequency);
-      var d = new Date(maturityDate);
-      var count = 0;
-      while (d > purchase) {
-        if (d <= end) count++;
-        d.setMonth(d.getMonth() - intervalMonths);
-      }
-      return count;
+      return bondCouponCount({ maturityDate: maturityDate, couponFrequency: couponFrequency }, purchaseDate, endDate);
     }
     // Back-compat shim: counts all coupons between purchase and maturity (active HtM case)
     function calcCouponsRemaining(purchaseDate, maturityDate, couponFrequency) {
@@ -11292,12 +11275,7 @@ function render() {
         endDate = bond.maturityDate;
       }
       var dirtyEnd = endCleanPrice / 100 * bond.parValue + endAccruedInterest;
-      var intervalMonths = Math.round(12 / bond.couponFrequency);
-      var purchase = new Date(pos.purchaseDate);
-      var endD = new Date(endDate);
-      var d = new Date(bond.maturityDate);
-      var count = 0;
-      while (d > purchase) { if (d <= endD) count++; d.setMonth(d.getMonth() - intervalMonths); }
+      var count = bondCouponCount(bond, pos.purchaseDate, endDate);
       var couponPrice = bond.parValue * bond.nominalYield / bond.couponFrequency;
       var couponIncome = couponPrice * count * pos.qty;
       var bodyPL = (dirtyEnd - dirtyPrice) * pos.qty;

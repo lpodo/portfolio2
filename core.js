@@ -1447,23 +1447,42 @@ function validateCurrencyCode(code, callback) {
     callback(!!(d.price && d.price > 0));
   }).catch(function() { callback(false); });
 }
-// A closed bond lot's result, in the bond's currency: what was paid (dirty),
-// the body P&L from that to the exit (sale, or par at maturity), and the
-// coupons paid in between. One place for the realized summary and the
-// holdings digest, so the snapshot's BODY P&L is the summary's.
-function bondClosedResult(pos, bond) {
+// Coupons paid in (fromIso, toIso]: a coupon on the purchase day is the
+// seller's, one on the sale day still ours. Coupon dates run back from
+// maturity in steps of 12 / frequency months, each one computed from the
+// maturity date itself and clamped to the month's length — a bond maturing
+// on 31 Aug pays on 28/29 Feb and 31 Aug. (Stepping a Date back with setMonth
+// drifts instead: 31 Feb rolls over to 3 Mar, and every earlier date stays 3
+// days late.) Dates are compared as YYYY-MM-DD text, so time zones don't enter.
+function bondCouponCount(bond, fromIso, toIso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(bond.maturityDate || '');
+  var from = String(fromIso || '').slice(0, 10), to = String(toIso || '').slice(0, 10);
+  if (!m || !from || !to || !(bond.couponFrequency > 0)) return 0;
+  var step = Math.round(12 / bond.couponFrequency);
+  var base = +m[1] * 12 + (+m[2] - 1), day = +m[3];
+  var count = 0;
+  for (var k = 0; k < 2400; k++) {
+    var t = base - k * step, y = Math.floor(t / 12), mo = t - y * 12;
+    var last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+    var date = y + '-' + pad2(mo + 1) + '-' + pad2(Math.min(day, last));
+    if (date <= from) break;
+    if (date <= to) count++;
+  }
+  return count;
+}
+
+// A bond lot's result, in the bond's currency, held to its end — the sale,
+// or par at maturity: what was paid (dirty), the body P&L from that to the
+// end, and the coupons paid in between. One place for every bond view, the
+// realized summary and the holdings digest, so they all agree.
+function bondLotResult(pos, bond) {
   var isSold = !!pos.sold;
   var dirtyPrice = pos.cleanPrice / 100 * bond.parValue + pos.accruedInterest;
   var endCleanPrice = isSold ? pos.sellCleanPrice : 100;
   var endAccruedInterest = isSold ? pos.sellAccruedInterest : 0;
   var endDate = isSold ? pos.sellDate : bond.maturityDate;
   var dirtyEnd = endCleanPrice / 100 * bond.parValue + endAccruedInterest;
-  var intervalMonths = Math.round(12 / bond.couponFrequency);
-  var purchase = new Date(pos.purchaseDate);
-  var endD = new Date(endDate);
-  var d = new Date(bond.maturityDate);
-  var count = 0;
-  while (d > purchase) { if (d <= endD) count++; d.setMonth(d.getMonth() - intervalMonths); }
+  var count = bondCouponCount(bond, pos.purchaseDate, endDate);
   var couponPrice = bond.parValue * bond.nominalYield / bond.couponFrequency;
   return {
     value: pos.qty * dirtyPrice,
