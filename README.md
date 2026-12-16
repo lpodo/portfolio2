@@ -48,6 +48,7 @@ The app is only the client half. It stores your portfolios and draws the interfa
   - [Cash](#cash)
   - [CSV Position Import / Export](#csv-position-import--export)
   - [Backup & Restore](#backup--restore)
+  - [Ticker Rename](#ticker-rename)
   - [Cloud Sync](#cloud-sync)
   - [Exchange Support](#exchange-support)
 - [Technical Implementation](#technical-implementation)
@@ -843,6 +844,19 @@ The [daily snapshot history](#daily-snapshots) lives on the worker, sealed with 
   "days": { "2026-11-13": { "active": { "value": 254310.22, "cost": 201000.00 }, "realized": { "value": 60890.10, "cost": 49800.00 } } }
 }
 ```
+
+## Ticker Rename
+
+When a company changes its symbol (HURA.TO → URA.TO), Settings → **RENAME TICKER** moves everything from the old ticker to the new one. Enter both and press **CHECK**: the new ticker is looked up, and a confirmation shows what's known about it — name, type, exchange, currency, price, previous close, market state, and lots already held under it — next to what will move: lots, portfolios, alerts, sets and attributes. A different currency or type is flagged, since it may mean a different instrument.
+
+**RENAME** then:
+
+- renames every lot in every portfolio — realized, watchlists and foreign included, sold lots too; quantities, prices and dates stay;
+- moves category, region, sector, group, ISIN, note, flag and alerts to the new ticker — where the new ticker already has a value, it stays;
+- replaces the old ticker in position sets;
+- loads the new ticker's market data and drops the old ticker's cached fundamentals, earnings and chart history.
+
+The old symbol is kept in the new ticker's data (`formerly`). Regular and realized portfolios accept only EQUITY/ETF, so a new ticker of another type is refused when the old one is held there.
 
 ## Cloud Sync
 

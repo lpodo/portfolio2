@@ -726,6 +726,92 @@ function saveAllPositionSetsLS() {
   try { localStorage.setItem('pt_all_sets', JSON.stringify(allPositionSets)); } catch(e) {}
 }
 
+// ── Ticker rename ───────────────────────────────────────────────────────────
+// When a company changes its symbol (HURA.TO → URA.TO), everything keyed by
+// the ticker moves to the new one: lots in every portfolio — realized,
+// watchlists and foreign included, sold lots too — the ticker's own data
+// (category, region, sector, group, ISIN, note, flag), its alerts, and its
+// place in position sets. Lots keep everything but the ticker.
+
+// Market fields describe the old listing; the new one brings its own.
+var TICKER_MARKET_FIELDS = TICKER_META_FIELDS.concat(['current', 'currency']);
+
+// What a rename of `ticker` would touch.
+function tickerRenameScope(ticker) {
+  var lots = 0, sold = 0, names = [], liveOnlyInWatchlists = true;
+  Object.keys(portfolios).forEach(function(pid) {
+    var pf = portfolios[pid];
+    var n = (pf.positions || []).filter(function(p) { return p.ticker === ticker; });
+    if (!n.length) return;
+    lots += n.length;
+    sold += n.filter(function(p) { return p.sold; }).length;
+    names.push(pf.name);
+    if (!pf.watchlist) liveOnlyInWatchlists = false;
+  });
+  var sets = 0;
+  function countSets(list) { (list || []).forEach(function(s) { if ((s.tickers || []).indexOf(ticker) !== -1) sets++; }); }
+  Object.keys(portfolios).forEach(function(pid) { countSets(portfolios[pid].positionSets); });
+  countSets(allPositionSets);
+  var d = tickerData[ticker] || {};
+  var attrs = Object.keys(d).filter(function(k) { return TICKER_MARKET_FIELDS.indexOf(k) === -1 && k !== 'formerly'; });
+  return {
+    lots: lots, sold: sold, portfolios: names, sets: sets,
+    alerts: (alertStore[ticker] || []).length, attrs: attrs,
+    // Regular and realized portfolios hold stocks and ETFs only.
+    needsSecurity: lots > 0 && !liveOnlyInWatchlists
+  };
+}
+
+// Do it. `current` is the array of lots on screen, kept apart from its
+// portfolio while being edited, so it's renamed too. Where the new ticker is
+// already known, its own values win and the old ones only fill the gaps;
+// alerts are combined. The old symbol is kept in `formerly`.
+function renameTickerEverywhere(oldT, newT, current) {
+  function renameLots(list) { (list || []).forEach(function(p) { if (p.ticker === oldT) p.ticker = newT; }); }
+  Object.keys(portfolios).forEach(function(pid) { renameLots(portfolios[pid].positions); });
+  renameLots(current);
+
+  function renameInSets(list) {
+    (list || []).forEach(function(s) {
+      var i = (s.tickers || []).indexOf(oldT);
+      if (i === -1) return;
+      if (s.tickers.indexOf(newT) !== -1) s.tickers.splice(i, 1); else s.tickers[i] = newT;
+    });
+  }
+  Object.keys(portfolios).forEach(function(pid) { renameInSets(portfolios[pid].positionSets); });
+  renameInSets(allPositionSets);
+  saveAllPositionSetsLS();
+
+  var from = tickerData[oldT] || {}, to = tickerData[newT] || {};
+  Object.keys(from).forEach(function(k) {
+    if (TICKER_MARKET_FIELDS.indexOf(k) !== -1 || k === 'formerly') return;
+    // The UNRESOLVED marker only means a lookup found nothing: a real ISIN
+    // from the old ticker beats it. (A symbol change keeps the ISIN.)
+    var empty = to[k] == null || to[k] === '' || (k === 'isin' && !isKnownIsin(to[k]) && isKnownIsin(from[k]));
+    if (empty) to[k] = from[k];
+  });
+  var formerly = (to.formerly || []).concat(from.formerly || [], [oldT]);
+  to.formerly = formerly.filter(function(t, i) { return t !== newT && formerly.indexOf(t) === i; });
+  tickerData[newT] = to;
+  delete tickerData[oldT];
+  saveTickerDataLS();
+
+  var alerts = (alertStore[newT] || []).concat(alertStore[oldT] || []);
+  delete alertStore[oldT];
+  if (alerts.length) alertStore[newT] = alerts;
+  saveAlertsLS();
+
+  // Cached fundamentals, earnings and chart history of the old symbol.
+  try {
+    var drop = [];
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k === 'yfund_' + oldT || k === 'yearn_' + oldT || k.indexOf('chart_hist_' + oldT + '_') === 0) drop.push(k);
+    }
+    drop.forEach(function(k) { localStorage.removeItem(k); });
+  } catch (e) {}
+}
+
 // ── Network primitives ──────────────────────────────────────────
 function fetchFxRate(baseUrl, token, ticker) {
   var now = Date.now();

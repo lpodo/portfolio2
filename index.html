@@ -356,6 +356,16 @@
     <button class="btn" onclick="exportIncompletePositionsCsv()" style="flex:1;padding:5px 2px;font-size:9px;letter-spacing:1px">&darr; INCOMPLETE</button>
   </div>
 
+  <div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin:14px 0 8px">RENAME TICKER</div>
+  <div style="display:flex;gap:6px;align-items:center">
+    <input type="text" id="renameOldTicker" list="renameTickerList" placeholder="OLD" onfocus="fillRenameTickerList()" style="flex:1;min-width:0;font-size:11px;text-transform:uppercase" autocomplete="off">
+    <span style="color:var(--dim)">&rarr;</span>
+    <input type="text" id="renameNewTicker" placeholder="NEW" style="flex:1;min-width:0;font-size:11px;text-transform:uppercase" autocomplete="off">
+    <button class="btn" onclick="checkTickerRename()" style="padding:5px 10px;font-size:9px;letter-spacing:1px">CHECK</button>
+  </div>
+  <datalist id="renameTickerList"></datalist>
+  <div class="api-status" id="renameTickerStatus"></div>
+
   <div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin:14px 0 8px">APPEARANCE</div>
   <button class="btn" onclick="openAppearance()">CUSTOMIZE</button>
 </div>
@@ -416,7 +426,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.123';
+var APP_VERSION = 'v1.5.125';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -520,6 +530,7 @@ function pruneTickerData(ticker) {
     delete tickerData[ticker].region;
     delete tickerData[ticker].sector;
     delete tickerData[ticker].group;
+    delete tickerData[ticker].formerly;
   }
 
   if (!tickerData[ticker]) return;
@@ -3215,6 +3226,115 @@ function restoreHistory(event) {
   };
   reader.readAsText(file);
 }
+// ── Ticker rename (Settings) ────────────────────────────────────────────────
+// A rare action, so it lives in Settings: old and new symbol, CHECK fetches
+// the new one, and a confirmation lays out everything known about it and
+// what the rename will touch before anything changes (see core.js).
+function fillRenameTickerList() {
+  var dl = document.getElementById('renameTickerList');
+  if (!dl) return;
+  var seen = {};
+  Object.keys(portfolios).forEach(function(pid) {
+    (portfolios[pid].positions || []).forEach(function(p) { seen[p.ticker] = true; });
+  });
+  dl.innerHTML = Object.keys(seen).sort().map(function(t) { return '<option value="' + t + '">'; }).join('');
+}
+function setRenameStatus(text, color) {
+  var el = document.getElementById('renameTickerStatus');
+  if (el) { el.textContent = text; el.style.color = color || 'var(--dim)'; }
+}
+function checkTickerRename() {
+  var oldT = (document.getElementById('renameOldTicker').value || '').trim().toUpperCase();
+  var newT = (document.getElementById('renameNewTicker').value || '').trim().toUpperCase();
+  if (!oldT || !newT) { setRenameStatus('✗ Enter both tickers', 'var(--red)'); return; }
+  if (oldT === newT) { setRenameStatus('✗ The tickers are the same', 'var(--red)'); return; }
+  var scope = tickerRenameScope(oldT);
+  if (!scope.lots) { setRenameStatus('✗ ' + oldT + ' is not in any portfolio', 'var(--red)'); return; }
+  setRenameStatus('Checking ' + newT + '...');
+  fetchPrice(newT).then(function(q) {
+    if (scope.needsSecurity && q.instrumentType !== 'EQUITY' && q.instrumentType !== 'ETF') {
+      setRenameStatus('✗ ' + newT + (q.instrumentType ? ' is ' + q.instrumentType : ' has unknown type') + '. Portfolios accept only EQUITY/ETF', 'var(--red)');
+      return;
+    }
+    setRenameStatus('');
+    openTickerRenameConfirm(oldT, newT, q, scope);
+  }).catch(function(err) {
+    setRenameStatus('✗ ' + newT + ': ' + (err && err.message === 'no_price' ? 'unknown ticker' : (err && err.message || err)), 'var(--red)');
+  });
+}
+function openTickerRenameConfirm(oldT, newT, q, scope) {
+  var existing = document.getElementById('tickerRenameOverlay');
+  if (existing) existing.remove();
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function row(label, val, warn) {
+    return '<span style="color:var(--dim)">' + label + '</span><span style="text-align:right;color:' + (warn ? 'var(--red)' : 'var(--bright)') + '">' + (val == null || val === '' ? '&mdash;' : val) + '</span>';
+  }
+  var cur = q.currency || '';
+  var oldCur = getTickerMeta(oldT, 'currency') || '';
+  var oldType = getTickerMeta(oldT, 'instrumentType') || '';
+  var curDiffers = !!(cur && oldCur && cur !== oldCur);
+  var typeDiffers = !!(q.instrumentType && oldType && q.instrumentType !== oldType);
+  var sym = CURRENCY_SYMBOLS[cur] || (cur ? cur + ' ' : '');
+  var known = tickerRenameScope(newT);
+  var html =
+    '<div style="background:var(--bg2);border:1px solid var(--border);padding:18px 20px;width:340px;max-width:92vw;max-height:84vh;overflow:auto;font-size:11px" onclick="event.stopPropagation()">'
+    + '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:12px">RENAME TICKER &middot; <span style="color:var(--bright)">' + esc(oldT) + ' &rarr; ' + esc(newT) + '</span></div>'
+    + '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:6px">' + esc(newT) + '</div>'
+    + '<div style="display:grid;grid-template-columns:auto 1fr;gap:4px 18px;margin-bottom:12px">'
+    + row('NAME', esc(q.shortName))
+    + row('TYPE', esc(q.instrumentType) + (typeDiffers ? ' (was ' + esc(oldType) + ')' : ''), typeDiffers)
+    + row('EXCHANGE', esc(q.exchangeName))
+    + row('CURRENCY', esc(cur) + (curDiffers ? ' (was ' + esc(oldCur) + ')' : ''), curDiffers)
+    + row('PRICE', q.price != null ? sym + f2(q.price) : null)
+    + row('PREV CLOSE', q.previousClose != null ? sym + f2(q.previousClose) : null)
+    + row('MARKET', esc(q.marketState))
+    + (known.lots ? row('ALREADY HELD', known.lots + ' lot' + (known.lots > 1 ? 's' : '') + ' in ' + esc(known.portfolios.join(', '))) : '')
+    + '</div>'
+    + '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:6px">WILL MOVE FROM ' + esc(oldT) + '</div>'
+    + '<div style="display:grid;grid-template-columns:auto 1fr;gap:4px 18px;margin-bottom:12px">'
+    + row('OLD NAME', esc(getTickerMeta(oldT, 'shortName')))
+    + row('LOTS', scope.lots + (scope.sold ? ' (' + scope.sold + ' sold)' : ''))
+    + row('PORTFOLIOS', esc(scope.portfolios.join(', ')))
+    + row('ALERTS', scope.alerts || null)
+    + row('SETS', scope.sets || null)
+    + row('ATTRIBUTES', scope.attrs.length ? esc(scope.attrs.join(', ')) : null)
+    + '</div>'
+    + (curDiffers || typeDiffers
+        ? '<div style="color:var(--red);margin-bottom:10px;line-height:1.5">The ' + (curDiffers ? 'currency' : 'type') + ' differs — this may be a different instrument rather than a new symbol.</div>'
+        : '')
+    + '<div style="color:var(--dim);margin-bottom:14px;line-height:1.5">Applies to every portfolio, realized and foreign included. Quantities, prices and dates stay as they are.</div>'
+    + '<div style="display:flex;gap:8px">'
+    + '<button class="btn btn-green" onclick="confirmTickerRename(&apos;' + esc(oldT) + '&apos;,&apos;' + esc(newT) + '&apos;)" style="flex:1;padding:9px;font-size:11px;letter-spacing:1px">RENAME</button>'
+    + '<button class="btn" onclick="document.getElementById(&apos;tickerRenameOverlay&apos;).remove()" style="flex:1;padding:9px;font-size:11px;letter-spacing:1px">CANCEL</button>'
+    + '</div></div>';
+  var overlay = document.createElement('div');
+  overlay.id = 'tickerRenameOverlay';
+  overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.6);z-index:500;display:flex;align-items:flex-start;justify-content:center;padding-top:50px';
+  overlay.innerHTML = html;
+  overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
+  document.body.appendChild(overlay);
+  window._pendingTickerRenameQuote = q;
+}
+function confirmTickerRename(oldT, newT) {
+  var q = window._pendingTickerRenameQuote || {};
+  window._pendingTickerRenameQuote = null;
+  var ov = document.getElementById('tickerRenameOverlay');
+  if (ov) ov.remove();
+  renameTickerEverywhere(oldT, newT, positions);
+  // The new listing's market data right away; the refresh below completes it.
+  ['shortName', 'instrumentType', 'exchangeName', 'currency', 'marketState', 'priceType', 'regularMarketPrice', 'previousClose'].forEach(function(f) {
+    if (q[f] != null) setTickerMeta(newT, f, q[f]);
+  });
+  if (q.price != null) setTickerMeta(newT, 'current', q.price);
+  saveTickerDataLS();
+  save();
+  render();
+  refreshTicker(newT);
+  document.getElementById('renameOldTicker').value = '';
+  document.getElementById('renameNewTicker').value = '';
+  setRenameStatus('✓ ' + oldT + ' renamed to ' + newT, 'var(--green)');
+}
+
 function restoreData(event) {
   var file = event.target.files[0];
   if (!file) return;
