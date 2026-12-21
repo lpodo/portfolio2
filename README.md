@@ -139,7 +139,7 @@ Portfolios in the **REALIZED** tab hold closed positions and show their actual r
 - Add position: ticker + qty (0 allowed) + entry price + current price (optional) + purchase date (defaults to today) + broker (current default pre-selected, see [Brokers](#brokers)) + **ISIN** (optional, 12 alphanumeric chars, uppercase-only, `US0378331005` format).
 - Adding a position validates the ticker against Yahoo Finance — unknown tickers are rejected.
 - Editing the ticker in the Add form clears any typed ISIN — a different ticker implies a different ISIN.
-- Inline edit (✎) and delete (✕). The edit form covers the lot only — qty, prices, purchase date, sell date (for a sold lot), broker. Everything describing the security itself is edited from the [expanded row](#expanded-row) instead.
+- Edit (✎) and delete (✕). ✎ opens the lot's ×1 window with its edit form already open (see [Aggregation detail modal](#aggregation-detail-modal)); a watchlist entry is edited the same way. The form covers the lot only — qty, prices, purchase date, sell date (for a sold lot), broker. Everything describing the security itself is edited from the [expanded row](#expanded-row) instead.
 
 **qty=0** is allowed — used for watchlist candidates. P&L $ shows `—`, P&L % is calculated if entry > 0. Entry=0 is allowed only when qty=0 (pure price tracking). Excluded from WEIGHTS and Analytics totals.
 
@@ -152,7 +152,7 @@ Deleting a position (✕) saves it to an in-memory clipboard (ticker, qty, entry
 
 ### Selling positions
 
-Any position in a regular portfolio can be marked as sold via the **SELL** button (appears before ✎ and ✕):
+Any position in a regular portfolio can be marked as sold via the **SELL** button in its [expanded row](#expanded-row):
 
 - A modal dialog asks for the quantity to sell (default: full position), sell price (pre-filled with current price) and sell date (default today; not in the future, not before the purchase date).
 - **Partial sell**: if quantity < position qty, the position is split into two records — the sold portion (marked `sold` with sell price) and the remainder (active, original entry price).
@@ -244,7 +244,7 @@ Source positions are unchanged — aggregation is display-only.
 
 - Subgroup header: `BROKER {name}` on the left; in the SELL modal, a **SELL** button on the right.
 - Column headers: QTY · ENTRY · CURRENT (or SOLD for sold aggregations) · P&L · % · BUY DATE, plus SELL DATE for sold aggregations.
-- Position rows sorted by purchase date ascending (FIFO), then by id as tiebreaker. Each row carries ✎ and ✕ for editing or deleting that individual lot without leaving the modal.
+- Position rows sorted by purchase date ascending (FIFO), then by id as tiebreaker. Each row carries ✎ and ✕ for editing or deleting that individual lot without leaving the modal. ✎ opens the lot's form under its subgroup — QTY, ENTRY, CURRENT (SOLD for a sold lot, its sale price), BROKER, BUY DATE and, for a sold lot, SELL DATE; while it's open the other lots' buttons and SELL are hidden. CURRENT is the ticker's price, shared by all its active lots.
 - A subtotal row appears only if the subgroup has more than one position; with a single position the subtotal is suppressed as redundant.
 
 Positions without a `broker` field land in the subgroup of the current default broker. If no brokers are defined at all, every position appears under the literal label `default`.

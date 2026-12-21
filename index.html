@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.135';
+var APP_VERSION = 'v1.5.136';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -862,7 +862,6 @@ var newBondPortfolioType = 'bond'; // type selector in add portfolio form
 var marketSort = { key: null, dir: -1 }; // null = portfolio order
 var watchlistSort = { key: null, dir: -1 };
 var loadingSet = {};
-var editId = null;
 var expandedId = null;
 var sortKey = null, sortDir = 1;
 var archiveSortKey = null, archiveSortDir = 1;
@@ -2751,7 +2750,6 @@ function switchToArchiveSummary() {
 }
 
 function switchToSummary() {
-  clearAggReturn();
   currentSetId = null; focusTicker = null;  // leaving the set context
   // Σ Summary by portfolio = per-portfolio aggregate views only (summary/
   // summary-market/summary-chart). The summary-movers/summary-alerts
@@ -2789,7 +2787,6 @@ function switchToSet(setId) {
 }
 
 function switchToAllPositions() {
-  clearAggReturn();
   currentSetId = null; focusTicker = null;  // leaving the set context
   // ALL POSITIONS = cross-portfolio position-level views (movers, alerts,
   // weights, analytics). Default view is MARKET (= summary-movers). If
@@ -2833,13 +2830,11 @@ function switchToBondSummary() {
 }
 
 function switchPortfolio(id) {
-  clearAggReturn();
   currentSetId = null; focusTicker = null;  // leaving the set context
   if (!portfolios[id]) return;
   currentPortfolioId = id;
   localStorage.setItem('pt_current', id);
   loadLocal();
-  editId = null;
   loadingSet = {};
   // Reset view mode from any special modes
   var prevMode = viewMode;
@@ -2904,7 +2899,7 @@ function addPortfolio() {
     currentPortfolioId = id;
     localStorage.setItem('pt_current', id);
     loadLocal();
-    editId = null; expandedId = null; loadingSet = {};
+    expandedId = null; loadingSet = {};
     document.getElementById('portfolioTitle').textContent = name;
     updateAddForm();
     renderSwitcher();
@@ -2995,7 +2990,7 @@ function deletePortfolio(id) {
   savePortfolios();
   save();
   if (wasCurrent) {
-    editId = null; expandedId = null; loadingSet = {};
+    expandedId = null; loadingSet = {};
     setTitleForCurrentView();
     render();
   }
@@ -5799,8 +5794,15 @@ function quickAddAlert(ticker) {
 var _alertCondQuick = '>';
 function toggleAlertCondQuick(el) { _alertCondQuick = _alertCondQuick === '>' ? '<' : '>'; el.textContent = _alertCondQuick; }
 function toggleExpand(id) { expandedId = (expandedId === id) ? null : id; render(); }
-function startEdit(id) { editId = id; expandedId = null; render(); }
-function cancelEdit() { editId = null; render(); reopenAggDetailIfPending(); }
+// A lot is edited in its ×N window, whichever way it's reached: the table's ✎
+// opens the ×1 window of that lot with the form already open.
+function openLotEdit(id) {
+  var pos = positions.find(function(p) { return p.id === id; });
+  if (!pos) return;
+  closeAggDetailModal();
+  _aggEditLot = id;
+  showAggDetail(pos.ticker, pos.sold ? 1 : 0, null, id);
+}
 // The note is ticker-level: one note per ticker, shared by every lot of it in
 // every portfolio. Editable from the expanded row (single or aggregated) — the
 // modal is the only way to edit it.
@@ -5882,46 +5884,36 @@ function closeNoteModal() {
   var o = document.getElementById('noteOverlay');
   if (o) o.parentNode.removeChild(o);
 }
-function saveEdit(id) {
-  var pos = null;
-  for (var i = 0; i < positions.length; i++) { if (positions[i].id === id) { pos = positions[i]; break; } }
-  if (!pos) return;
-  // Ticker is a readonly identity field — it never changes here. We read it
-  // straight from the position rather than the input.
-  var ticker = pos.ticker;
-  var qty = document.getElementById('editQty').value.trim() === '' ? null : parseFloat(document.getElementById('editQty').value);
-  var entry = parseFloat(document.getElementById('editEntry').value);
-  var curRaw = document.getElementById('editCurrent').value.trim();
-  var current = curRaw ? parseFloat(curRaw) : getPositionCurrent(pos);
-  if (qty === null || isNaN(qty) || qty < 0 || (qty > 0 && entry <= 0)) return;
-  // ISIN first: overwriting/removing a real ISIN needs confirmation. On
-  // cancel, applyIsinInput restores the field and we abort with the edit
-  // form still open — nothing else has been mutated yet.
-  var dateEl = document.getElementById('editDate'); var broEl = document.getElementById('editBroker');
-  var purchaseDate = dateEl ? (dateEl.value.trim() || null) : pos.purchaseDate;
-  var broker   = broEl ? (broEl.value.trim() || null) : pos.broker;
-  // Same rule as add, against the edited values: a qty=0 lot keeps no broker,
-  // and with no entry price no purchase date either.
+// Checks and applies one lot's edit; returns an error message, or null once
+// saved. v: { qty, entry, current, broker, purchaseDate, sellDate } — numbers
+// as typed (NaN when empty), strings trimmed, '' for empty.
+function applyLotEdit(id, v) {
+  var pos = positions.find(function(p) { return p.id === id; });
+  if (!pos) return 'Position not found';
+  var qty = v.qty, entry = isNaN(v.entry) ? 0 : v.entry;
+  if (isNaN(qty) || qty < 0) return 'Enter quantity';
+  if (qty > 0 && !(entry > 0)) return 'Enter entry price';
+  // An empty price keeps the one there is.
+  var current = isNaN(v.current) ? getPositionCurrent(pos) : v.current;
+  var purchaseDate = v.purchaseDate || null;
+  var broker = v.broker || null;
+  // Same rule as add: a qty=0 lot keeps no broker, and with no entry price no
+  // purchase date either.
   if (qty === 0) {
     broker = null;
     if (!entry) purchaseDate = null;
   }
   // Sale date, for a sold lot. It may be left empty (older lots predate the
   // field), but a date that's given has to make sense.
-  var sellDateEl = document.getElementById('editSellDate');
-  var sellDate = pos.sold ? (sellDateEl ? (sellDateEl.value.trim() || null) : (pos.sellDate || null)) : null;
+  var sellDate = pos.sold ? (v.sellDate || null) : null;
   if (sellDate) {
     var seErr = sellDateError(sellDate, [purchaseDate]);
-    if (seErr) { var ee = document.getElementById('editErr'); if (ee) ee.textContent = seErr; return; }
+    if (seErr) return seErr;
   }
-  // Category/region/sector are ticker-level — write straight to tickerData.
-  // Every position of this ticker (in any portfolio) picks up the change at
-  // render time, so there's no per-position copy or cross-portfolio sync.
-
   // current is ticker-level. For an active position, a manual edit sets the
   // ticker's current price (all its active positions reflect it). A sold
   // position's price is its own sellPrice — update that instead.
-  if (!pos.sold) setTickerMeta(ticker, 'current', current);
+  if (!pos.sold) setTickerMeta(pos.ticker, 'current', current);
   positions = positions.map(function(p) {
     if (p.id !== id) return p;
     var np = Object.assign({}, p, { qty: qty, entry: entry });
@@ -5937,7 +5929,20 @@ function saveEdit(id) {
   });
   portfolios[currentPortfolioId].positions = positions;
   saveTickerDataLS();
-  savePortfolios(); if (getCloudBackend() === 'kv') cloudSaveKV(); else cloudSave(); editId = null; render(); reopenAggDetailIfPending();
+  savePortfolios(); if (getCloudBackend() === 'kv') cloudSaveKV(); else cloudSave();
+  render();
+  return null;
+}
+// SAVE in the ×N window's lot form.
+function saveLotEdit(id) {
+  function num(elId) { var el = document.getElementById(elId); return el && el.value.trim() !== '' ? parseFloat(el.value) : NaN; }
+  function str(elId) { var el = document.getElementById(elId); return el ? el.value.trim() : ''; }
+  var err = applyLotEdit(id, {
+    qty: num('lotEditQty'), entry: num('lotEditEntry'), current: num('lotEditCurrent'),
+    broker: str(_dictHiddenId('bro')), purchaseDate: str('lotEditDate'), sellDate: str('lotEditSellDate')
+  });
+  if (err) { var e = document.getElementById('lotEditErr'); if (e) e.textContent = err; return; }
+  refreshAggDetail(null);
 }
 
 // Fetch a ticker's price and apply it to all non-sold positions of that
@@ -6294,7 +6299,6 @@ function updateViewMenuActive() {
 }
 
 function setView(mode) {
-  clearAggReturn();
   // Reset fundamentals view state on entry (no persistence per spec)
   if (mode === 'fundamentals') resetFundamentalsState();
   // Context-specific remapping. Each context's view menu shows only a
@@ -6926,62 +6930,23 @@ var _aggOverlayState = null;
 
 // Acting on one lot from the ×N modal. Only ever within the open portfolio —
 // see the actions cell above — so the id resolves against `positions` directly.
-// Remembers which ×N modal to reopen once the edit finishes, so correcting
-// several lots in a row doesn't mean reopening it each time.
-var _aggReturn = null;
-
-function editLotFromAggDetail(id) {
-  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur, lot: _aggDetailLot, sell: _aggDetailSell };
+// The window stays open and is redrawn in place, so several lots can be
+// corrected in a row.
+// Lot whose edit form is open in the window, if any.
+var _aggEditLot = null;
+// Redraws the open window with the same arguments; `editLot` opens (or, null,
+// closes) a lot's form. Deleting the last lot leaves nothing to draw, and the
+// window stays closed.
+function refreshAggDetail(editLot) {
+  var a = [_aggDetailTicker, _aggDetailSold, _aggDetailCur, _aggDetailLot, _aggDetailSell];
   closeAggDetailModal();
-  // The form is a row in the table, but under aggregation individual lots have
-  // no row of their own — only the group's representative does. Editing one
-  // would silently do nothing, which reads as "the modal just closed". So drop
-  // out of aggregation for the duration, and restore it when the form closes.
-  if (isAggregated()) {
-    _aggWasOn = true;
-    aggregatedMode = false;
-  }
-  startEdit(id);
-  // Even un-aggregated the row can be far down the list, so bring it into view.
-  scrollEditFormIntoView(id);
-}
-var _aggWasOn = null;
-// Puts aggregation back after the form is done with.
-function restoreAggregationIfSuspended() {
-  if (!_aggWasOn) return;
-  aggregatedMode = true;
-  _aggWasOn = null;
-}
-
-// Brings the freshly opened edit form onto the screen. Deferred so the render
-// that creates the row has happened.
-function scrollEditFormIntoView(id) {
-  setTimeout(function() {
-    var row = document.getElementById('editRow_' + id);
-    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'center' });
-  }, 0);
+  _aggEditLot = editLot || null;
+  showAggDetail.apply(null, a);
 }
 function deleteLotFromAggDetail(id) {
-  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur, lot: _aggDetailLot, sell: _aggDetailSell };
-  closeAggDetailModal();
   removePosition(id);
-  // removePosition returns straight away if the user declines, so the pending
-  // return has to be resolved here rather than on a form close.
-  reopenAggDetailIfPending();
+  refreshAggDetail(null);
 }
-// Called after the form closes either way. Reopening is conditional: deleting
-// the last lot leaves no aggregate to return to.
-function reopenAggDetailIfPending() {
-  var r = _aggReturn;
-  _aggReturn = null;
-  restoreAggregationIfSuspended();
-  if (!r) return;
-  render();
-  showAggDetail(r.ticker, r.sold, r.cur, r.lot, r.sell);
-}
-// Any other navigation drops the pending return, so the modal can't resurface
-// somewhere it doesn't belong.
-function clearAggReturn() { _aggReturn = null; restoreAggregationIfSuspended(); }
 
 var _aggDetailTicker = null, _aggDetailSold = null, _aggDetailCur = null, _aggDetailLot = null, _aggDetailSell = false;
 
@@ -7005,9 +6970,11 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
     if (lotId && p.id !== lotId) return false;
     // curCode scopes to ticker+currency (the aggregation key) when provided.
     if (curCode && getPositionCurrencyCode(p) !== curCode) return false;
-    return isSold ? !!p.sold : (!p.sold && p.qty > 0);
+    // A watchlist entry (qty 0) has no ×N, but its ✎ opens it here by id.
+    return isSold ? !!p.sold : (!p.sold && (p.qty > 0 || !!lotId));
   });
   if (!allPositions.length) return;
+  var editing = aggIsAll ? null : _aggEditLot;
 
   // Group by broker. getPositionBroker substitutes default for empty pos.broker
   // so positions without explicit broker land in the default's subgroup. If
@@ -7053,7 +7020,8 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
   var grandCurrent = isSold
     ? (totalQty > 0 ? totalSell / totalQty : 0)
     : (getPositionCurrent(allPositions[0]) != null ? getPositionCurrent(allPositions[0]) : 0);
-  var missingDateCount = allPositions.filter(function(p) { return !p.purchaseDate; }).length;
+  // A watchlist entry has no purchase to date.
+  var missingDateCount = allPositions.filter(function(p) { return !p.purchaseDate && p.qty > 0; }).length;
 
   _aggOverlayState = { ticker: ticker, isSold: isSold, brokerData: brokerData };
 
@@ -7065,7 +7033,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
     var qty = p.qty;
     var entry = p.entry;
     var current = getPositionCurrent(p) != null ? getPositionCurrent(p) : 0;
-    var pnlAbs = (current - entry) * qty;
+    var pnlAbs = qty > 0 ? (current - entry) * qty : null;
     var pnlPct = entry > 0 ? ((current / entry) - 1) * 100 : null;
     var dateCell;
     if (p.purchaseDate) {
@@ -7079,20 +7047,20 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
         ? '<td style="padding:6px 8px;text-align:right;white-space:nowrap;font-size:10px;color:var(--dim)">' + p.sellDate + '</td>'
         : '<td style="padding:6px 8px;text-align:right;white-space:nowrap">&mdash;</td>';
     }
-    // Per-lot actions. An aggregated row has no pencil of its own, so this is
-    // the only place a single lot's broker or date can be corrected.
+    // Per-lot actions: this window is the one place a lot is edited.
     // Not in All Positions: that context hides every per-lot action by design,
-    // and this modal shouldn't be a back door into editing.
-    var actions = aggIsAll ? '<td></td>'
+    // and this modal shouldn't be a back door into editing. While a form is
+    // open the other lots' actions step aside.
+    var actions = (aggIsAll || editing) ? '<td></td>'
       : '<td style="padding:6px 8px;white-space:nowrap;text-align:right;line-height:1">'
-        + '<button class="btn-icon" onclick="editLotFromAggDetail(' + p.id + ')" title="Edit" style="font-size:13px;padding:8px 7px;margin:-8px 0">&#9998;</button>'
+        + '<button class="btn-icon" onclick="refreshAggDetail(' + p.id + ')" title="Edit" style="font-size:13px;padding:8px 7px;margin:-8px 0">&#9998;</button>'
         + '<button class="btn-icon" onclick="deleteLotFromAggDetail(' + p.id + ')" title="Delete" style="font-size:13px;padding:8px 7px;margin:-8px 0 -8px 6px;color:var(--red)">&#10005;</button>'
         + '</td>';
-    return '<tr style="' + (isSold ? 'opacity:0.75' : '') + '">'
+    return '<tr style="' + (isSold && p.id !== editing ? 'opacity:0.75' : '') + (p.id === editing ? ';background:var(--bg)' : '') + '">'
       + '<td style="' + tdStyleL + '">' + qty + '</td>'
       + '<td style="' + tdStyle + '">' + currSym + f2(entry) + '</td>'
       + '<td style="' + tdStyle + '">' + currSym + f2(current) + '</td>'
-      + '<td class="' + cls(pnlAbs) + '" style="' + tdStyle + '">' + fSign(pnlAbs) + '</td>'
+      + '<td class="' + cls(pnlAbs) + '" style="' + tdStyle + '">' + (pnlAbs === null ? '&mdash;' : fSign(pnlAbs)) + '</td>'
       + '<td class="' + cls(pnlPct) + '" style="' + tdStyle + '">' + fPct(pnlPct) + '</td>'
       + dateCell
       + actions
@@ -7112,6 +7080,34 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
       + '<td></td>'
       + '</tr>';
   }
+  // The lot form. Below its broker's table rather than inside it: the table
+  // scrolls sideways, and that would clip the broker picker's list.
+  function lotEditFormHtml(p) {
+    var inp = 'background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:12px;padding:6px 8px;outline:none;box-sizing:border-box';
+    var enter = ' onkeydown="if(event.key===\'Enter\')saveLotEdit(' + p.id + ')"';
+    function numField(id, label, val) {
+      return '<div class="field"><label>' + label + '</label><input type="number" id="' + id + '" step="any" value="' + (val != null ? val : '') + '" placeholder="&mdash;" style="' + inp + ';width:100px"' + enter + '></div>';
+    }
+    function dateField(id, label, val) {
+      return '<div class="field"><label>' + label + '</label><input type="date" id="' + id + '" value="' + (val || '') + '" style="' + inp + ';width:130px"></div>';
+    }
+    var cur = getPositionCurrent(p);
+    return '<div style="margin:6px 8px 0;padding:12px 12px 10px;border:1px solid var(--border);background:var(--bg)">'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">'
+      + numField('lotEditQty', 'QTY', p.qty)
+      + numField('lotEditEntry', 'ENTRY', p.entry)
+      + numField('lotEditCurrent', isSold ? 'SOLD' : 'CURRENT', cur)
+      + buildDictSelectHtml('bro', brokerDict, p.broker || null, 'BROKER', '115px')
+      + dateField('lotEditDate', 'BUY DATE', p.purchaseDate)
+      + (p.sold ? dateField('lotEditSellDate', 'SELL DATE', p.sellDate) : '')
+      + '</div>'
+      + '<div id="lotEditErr" style="color:var(--red);font-size:11px;margin-top:6px"></div>'
+      + '<div style="margin-top:10px;display:flex;gap:8px">'
+      + '<button class="btn btn-green" style="padding:6px 16px" onclick="saveLotEdit(' + p.id + ')">SAVE</button>'
+      + '<button class="btn" style="padding:6px 16px;color:var(--dim)" onclick="refreshAggDetail(null)">CANCEL</button>'
+      + '</div>'
+      + '</div>';
+  }
   // Each broker is its own block: header (broker label + SELL) lives outside
   // any table, so SELL is always aligned to the modal's right edge regardless
   // of table content width. Below the header sits a horizontally-scrollable
@@ -7119,7 +7115,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
   // table grows beyond its container and scrolls horizontally inside the
   // wrapper, never pushing SELL or the broker label off-screen.
   function brokerSectionHtml(bd, idx) {
-    var sellBtn = (isSold || aggIsAll || !forSell) ? '' :
+    var sellBtn = (isSold || aggIsAll || !forSell || editing) ? '' :
       '<button id="aggSellBtn_' + idx + '" class="btn" onclick="showAggSellForm(' + idx + ')" style="padding:5px 14px;font-size:9px;letter-spacing:1px;font-weight:bold;border-color:#91949a;background:#91949a;color:var(--bg)">SELL</button>';
     // Wrap BROKER + name in one span so flex space-between can't split them.
     var brokerLabel = '<span>'
@@ -7147,6 +7143,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
       + (bd.group.length > 1 ? '<tfoot>' + subtotalRow(bd.qty, bd.avgEntry, bd.current) + '</tfoot>' : '')
       + '</table>'
       + '</div>'
+      + bd.group.filter(function(p) { return p.id === editing; }).map(lotEditFormHtml).join('')
       + '</div>';
   }
 
@@ -7160,8 +7157,8 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
   // Styled to match the single-position sell modal: title, two stacked
   // labelled inputs, SELL + CANCEL on one row.
   var actionHtml;
-  if (aggIsAll || isSold || !forSell) {
-    actionHtml = ''; // looking, or cross-portfolio (read-only): no sell form
+  if (aggIsAll || isSold || !forSell || editing) {
+    actionHtml = ''; // looking, editing, or cross-portfolio (read-only): no sell form
   } else {
     actionHtml = '<div id="aggSellForm" style="display:none;margin-top:16px;margin-left:auto;max-width:300px;padding:14px 16px 10px;border:1px solid var(--border);background:var(--bg)">'
       + '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:12px">SELL ' + ticker + ' FROM <span id="aggSellFormBroker" style="color:var(--bright);letter-spacing:1px"></span></div>'
@@ -7197,12 +7194,15 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
     + actionHtml
     + '</div>';
   document.body.appendChild(modal);
+  var first = document.getElementById('lotEditQty');
+  if (first) first.focus();
 }
 
 function closeAggDetailModal() {
   var m = document.getElementById('aggDetailModal');
   if (m) m.remove();
   _aggOverlayState = null;
+  _aggEditLot = null;
 }
 
 // Show the sell form scoped to a specific broker subgroup. brokerIndex
@@ -10382,7 +10382,6 @@ function render() {
     if (p.qty === 0 || !p.entry) pnl = null;
     if (p.qty === 0 && !p.entry) pnlPct = null;
     var isLoading = !!loadingSet[p.id];
-    var isEdit = editId === p.id;
 
     var curCell;
     if (isLoading) {
@@ -10393,11 +10392,8 @@ function render() {
       curCell = '<span class="muted">&mdash;</span>';
     }
 
-    var qtyCell = isEdit ? '<input class="edit-input" id="editQty" type="number" value="' + p.qty + '">' : (p.qty === 0 ? '<span style="color:var(--dim)">&mdash;</span>' : (Number.isInteger(p.qty) ? p.qty : p.qty.toLocaleString('en-US', {minimumFractionDigits:0, maximumFractionDigits:4})));
-    var entryCell = isEdit ? '<input class="edit-input" id="editEntry" type="number" value="' + p.entry + '">' : (p.entry === 0 && p.qty === 0 ? '<span class="muted">&mdash;</span>' : getPositionCurrencySymbol(p) + f2(p.entry));
-    var curEditCell = isEdit
-      ? '<input class="edit-input" id="editCurrent" type="number" value="' + (pcur !== null && pcur !== undefined ? pcur : '') + '" placeholder="&mdash;">'
-      : curCell;
+    var qtyCell = (p.qty === 0 ? '<span style="color:var(--dim)">&mdash;</span>' : (Number.isInteger(p.qty) ? p.qty : p.qty.toLocaleString('en-US', {minimumFractionDigits:0, maximumFractionDigits:4})));
+    var entryCell = (p.entry === 0 && p.qty === 0 ? '<span class="muted">&mdash;</span>' : getPositionCurrencySymbol(p) + f2(p.entry));
 
     // Selling and the lot breakdown (×N) live in the expanded row; the table
     // keeps move, edit and delete.
@@ -10412,9 +10408,6 @@ function render() {
       deleteBtn = (isSetContext() && !isFocusContext())
         ? '<button class="btn-icon" onclick="removeTickerFromOpenSet(\'' + p.ticker + '\')" title="Remove from set" style="color:var(--dim)">&#10005;</button>'
         : '';
-    } else if (isEdit) {
-      // SAVE / CANCEL are in the form row below.
-      moveBtn = ''; editBtn = ''; deleteBtn = '';
     } else if (isAgg) {
       moveBtn   = '<button class="btn-icon" onclick="showMoveMenuAgg(\'' + p.ticker + '\',' + (p.sold ? '1' : '0') + ', this)" title="Move all to portfolio" style="font-size:17px;padding:0 4px;line-height:1">&#8680;</button>';
       // An aggregate's lots are edited one by one, in its ×N window.
@@ -10422,20 +10415,18 @@ function render() {
       deleteBtn = '<button class="btn-icon" onclick="removeAggPositions(\'' + p.ticker + '\',' + (p.sold ? '1' : '0') + ')" style="color:var(--red)">&#10005;</button>';
     } else {
       moveBtn   = '<button class="btn-icon" onclick="showMoveMenu(' + p.id + ', this)" title="Move to portfolio" style="font-size:17px;padding:0 4px;line-height:1">&#8680;</button>';
-      editBtn   = '<button class="btn-icon" onclick="startEdit(' + p.id + ')">&#9998;</button>';
+      editBtn   = '<button class="btn-icon" onclick="openLotEdit(' + p.id + ')" title="Edit">&#9998;</button>';
       deleteBtn = '<button class="btn-icon" onclick="removePosition(' + p.id + ')" style="color:var(--red)">&#10005;</button>';
     }
 
     var isExpanded = expandedId === p.id;
-    var tickerCell = isEdit
-      ? '<input class="edit-input" id="editTicker" type="text" value="' + p.ticker + '" readonly title="Ticker can\'t be changed — delete and re-add to use a different ticker" style="width:60px;text-transform:uppercase;opacity:0.6;cursor:not-allowed">'
-      : '<span style="cursor:pointer" onclick="toggleExpand(' + p.id + ')">' + getTickerFlagHtml(p.ticker) + p.ticker + (isEdit ? '' : getAlertDotsHtmlForPosition(p)) + '</span>';
+    var tickerCell = '<span style="cursor:pointer" onclick="toggleExpand(' + p.id + ')">' + getTickerFlagHtml(p.ticker) + p.ticker + getAlertDotsHtmlForPosition(p) + '</span>';
     var soldStyle = isDimmedRow(p) ? 'font-style:italic;opacity:0.5' : '';
     rows += '<tr style="' + soldStyle + '">'
       + '<td style="white-space:nowrap">' + tickerCell + '</td>'
       + '<td>' + qtyCell + '</td>'
       + '<td>' + entryCell + '</td>'
-      + '<td>' + curEditCell + '</td>'
+      + '<td>' + curCell + '</td>'
       + '<td class="' + cls(pnl) + '">' + (p.qty === 0 ? '<span style="color:var(--dim)">&mdash;</span>' : fSign(pnl !== null ? pnl * p.qty : null)) + '</td>'
       + '<td class="' + cls(pnlPct) + '">' + fPct(pnlPct) + '</td>'
       + marketIconCell(p)
@@ -10443,20 +10434,7 @@ function render() {
       + '<td style="white-space:nowrap;text-align:center">' + editBtn + '</td>'
       + '<td style="white-space:nowrap;text-align:center">' + deleteBtn + '</td>'
       + '</tr>'
-      + (isEdit ? '<tr id="editRow_' + p.id + '"><td colspan="10" style="padding:6px 4px 10px;background:var(--bg2)">'
-        + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">'
-        + buildDictSelectHtml('bro', brokerDict, p.broker || null, 'BROKER', '115px')
-        + '<div class="field"><label>BUY DATE</label><input type="date" id="editDate" value="' + (p.purchaseDate || '') + '" style="background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:12px;padding:6px 8px;outline:none;box-sizing:border-box;width:130px"></div>'
-        + (p.sold ? '<div class="field"><label>SELL DATE</label><input type="date" id="editSellDate" value="' + (p.sellDate || '') + '" style="background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:12px;padding:6px 8px;outline:none;box-sizing:border-box;width:130px"></div>' : '')
-        + '</div>'
-        + '<div id="editErr" style="color:var(--red);font-size:11px;margin-top:6px"></div>'
-        + '<div style="margin-top:12px;display:flex;gap:8px">'
-        + '<button class="btn btn-green" style="padding:6px 16px" onclick="saveEdit(' + p.id + ')">SAVE</button>'
-        + '<button class="btn" style="padding:6px 16px;color:var(--dim)" onclick="cancelEdit()">CANCEL</button>'
-        + '</div>'
-        + '</td></tr>'
-        : (isExpanded ? '<tr><td colspan="10" style="padding:4px 8px 8px;background:var(--bg2)">' + (isAgg ? buildExpandedInnerAgg(p, aggGroup) : buildExpandedInner(p)) + '</td></tr>'
-        : ''));
+      + (isExpanded ? '<tr><td colspan="10" style="padding:4px 8px 8px;background:var(--bg2)">' + (isAgg ? buildExpandedInnerAgg(p, aggGroup) : buildExpandedInner(p)) + '</td></tr>' : '');
   });
 
   var baseCode = mainIsAll ? 'USD' : (currentPortfolio().currencyCode || 'USD').toUpperCase();
@@ -12518,11 +12496,6 @@ function render() {
       var mktSlot = document.getElementById('mktTotalsSlot');
       if (mktSlot) mktSlot.innerHTML = buildMarketTotals(fxMap, baseCode, baseSym);
     });
-  }
-
-  if (editId) {
-    var el = document.getElementById('editQty');
-    if (el) el.focus();
   }
 }
 
