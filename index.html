@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.140';
+var APP_VERSION = 'v1.6.0';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -5488,9 +5488,8 @@ function buildExpandedInnerAgg(p, group) {
 // meta-fields with proper editing. Group param kept for signature parity
 // with the non-lite variant.
 function buildExpandedInnerLite(p, group) {
-  var t = p.ticker.replace(/'/g, "\\'");
   return '<div style="display:flex;justify-content:flex-start">'
-    + '<span onclick="openMore(\'' + t + '\')" style="cursor:pointer;font-size:10px;color:#5b9cf6;border:1px solid #5b9cf6;padding:1px 6px;font-family:var(--font);user-select:none">&#8250;</span>'
+    + moreButtonHtml(p.ticker)
     + '</div>';
 }
 

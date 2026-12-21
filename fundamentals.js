@@ -413,9 +413,7 @@ function buildFundamentalsRows(ticker) {
   }
 
   // Line 3: P/E, fw P/E, [More]
-  var moreBtn = '<span onclick="openMore(\'' + ticker.replace(/'/g, "\\'") + '\')"'
-    + ' style="cursor:pointer;font-size:10px;color:' + FUND_ACCENT + ';border:1px solid '
-    + FUND_ACCENT + ';padding:1px 6px;font-family:var(--font);user-select:none">&#8250;</span>';
+  var moreBtn = moreButtonHtml(ticker);
 
   var line3 = '<div style="' + ROW + '">';
   {
@@ -1477,6 +1475,17 @@ function moreFetchAndRender(tab) {
     });
 }
 
+// The › that opens More, from the expanded row and the Fundamentals view's
+// sub-row. Styled as the expanded row's buttons (see lotActionsHtml): filled,
+// dark glyph, 18.75px tall — but square. Its blue is dimmed as the
+// calculator's is (#3a639d is 64% of FUND_ACCENT): both lead away from the
+// row, and a solid block reads lighter than strokes of the same colour.
+function moreButtonHtml(ticker) {
+  return '<span onclick="openMore(\'' + String(ticker).replace(/'/g, "\\'") + '\')" title="More"'
+    + ' style="display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:18.75px;height:18.75px;'
+    + 'border-radius:2px;background:#3a639d;color:var(--bg);cursor:pointer;font-family:var(--font);font-size:15px;font-weight:bold;line-height:1;user-select:none;vertical-align:middle">&#8250;</span>';
+}
+
 function openMore(ticker) {
   var existing = document.getElementById('fund-overlay');
   if (existing) existing.parentNode.removeChild(existing);
@@ -1529,6 +1538,7 @@ function moreSwitchTab(tab) {
 
 /* ── Public API ─────────────────────────────────────────────────────────── */
 window.buildFundamentalsRows = buildFundamentalsRows;
+window.moreButtonHtml = moreButtonHtml;
 /* ── Side-by-side Fundamentals view: shared helpers ────────────────────── */
 
 // Returns { tdCell, expandedRow } for a ticker.

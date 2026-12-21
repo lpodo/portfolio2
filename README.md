@@ -459,7 +459,7 @@ Fundamentals data is meaningful only for individual stocks. Other instrument typ
 
 ### Row expansion
 
-Tap a ticker in any of the four tabs to toggle a minimal sub-row beneath it, holding a single `[›]` button that opens the full **More** overlay (the same overlay reached from the main [Expanded Row](#expanded-row)). Nothing else is repeated here: the fundamentals data is already inline in the comparison table above.
+Tap a ticker in any of the four tabs to toggle a minimal sub-row beneath it, holding a single `›` button that opens the full **More** overlay (the same overlay reached from the main [Expanded Row](#expanded-row)). Nothing else is repeated here: the fundamentals data is already inline in the comparison table above.
 
 ### Rendering behavior
 
@@ -618,13 +618,13 @@ If the ticker has Yahoo Finance fundamental data, three more lines appear:
 ```
   strongBuy 4  buy 11  hold 5  sell 0  strongSell 0
 Avg tgt  1,417.25 (+10.67%)   30d tgt  1,395.00 (+8.97%)
-P/E  18.37   fw P/E  29.26                                  [›]
+P/E  18.37   fw P/E  29.26                                  ›
 ```
 
 - **Analyst vote breakdown** (line 1) sourced from `recommendationTrend`.
 - **Avg tgt** is the current mean analyst price target with upside %; **30d tgt** / **100d tgt** is the rolling average over the corresponding window. The app prefers 30d, falls back to 100d if there are no entries in the last 30 days, or omits the line if there are no entries in the last 100 days.
 - **Trailing P/E** is computed client-side as `currentPrice / trailingEps`; **forward P/E** is read directly from Yahoo.
-- The blue `[›]` button opens the **More** overlay (see below).
+- The blue `›` button opens the **More** overlay (see below).
 
 ### More overlay
 
