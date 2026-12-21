@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.129';
+var APP_VERSION = 'v1.5.131';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -4912,14 +4912,13 @@ function buyMoreOf(id) {
 // "What if it reaches X" — the move from the entry price and from the price
 // now. Styled like BUY MORE next to it so the pair reads as one set of actions.
 function calcLinkHtml(p) {
-  // Same gate as BUY MORE beside it: in an archive there's nothing to work out,
+  // Same gate as BUY beside it: in an archive there's nothing to work out,
   // and the two would otherwise appear apart. Security type and watchlist are
   // already decided by the row this sits in.
   var pf = currentPortfolio();
   if (!pf || pf.archive) return '';
-  // No frame of its own: the icon stands as tall as the BUY MORE box next to it
-  // (9px text on 5px padding inside a 1px border ≈ 25px), so the two line up
-  // without a second border competing with the first. Blue rather than green,
+  // No frame of its own: the buttons beside it take their frames from its body
+  // (see lotActionsHtml). Blue rather than green,
   // matching MORE — both lead away from the row rather than acting on it. The
   // hex is deliberately darker than MORE's #5b9cf6: this icon is a solid block
   // where MORE is thin strokes, and the same colour over that much area reads
@@ -5085,10 +5084,15 @@ function setCalcHint(id, base, target, sym) {
 }
 
 // The lot actions of the purchase row, after BROKER: ×N, BUY, then SELL — or
-// ⊟ REALIZED for sold lots. Bold text, no frames.
-//   ×N   — the lot breakdown window; ×1 for a single lot, showing just it.
+// ⊟ REALIZED for sold lots.
+//   ×N   — the lot breakdown window, to look, edit and delete; ×1 for a
+//          single lot, showing just it.
 //   BUY  — a new lot of the ticker; not in a realized portfolio.
-//   SELL — for now the same window as ×N, where the broker is chosen.
+//   SELL — the same lots with a SELL per broker, where the broker is chosen.
+// Each in a thin frame exactly as tall as the calculator icon's body beside
+// them: that icon is 25px of 24 units whose body runs from y 3 to 21, so
+// 18 / 24 × 25 = 18.75px, and with the same 2-unit corners. Both are centred
+// in the row, so the frames line up with the icon edge to edge.
 // Cross-portfolio views resolve no single lot, so they keep only ×N, read-only.
 // `group` is the aggregate's lots, or absent for a single lot.
 function lotActionsHtml(p, group) {
@@ -5101,17 +5105,24 @@ function lotActionsHtml(p, group) {
   var args = '\'' + t + '\',' + sold
     + (cross ? ',\'' + getPositionCurrencyCode(p) + '\'' : ',null')
     + (group ? '' : ',' + p.id);
-  var link = 'white-space:nowrap;cursor:pointer;font-weight:bold;font-size:10px;letter-spacing:1px;padding:4px 0';
-  var html = '<span onclick="showAggDetail(' + args + ')" style="' + link + ';color:var(--bright)">&times;' + (group ? group.length : 1) + '</span>';
+  var link = 'display:inline-flex;align-items:center;box-sizing:border-box;height:18.75px;padding:0 8px;border:1px solid var(--border);border-radius:2px;'
+    + 'white-space:nowrap;cursor:pointer;font-weight:bold;font-size:10px;letter-spacing:1px;line-height:1';
+  // Centre the capitals, not the line box: a line box keeps room below the
+  // baseline for descenders these labels never have, which leaves the text
+  // sitting high in the frame. The label goes in a block trimmed to cap height
+  // and baseline (text-box applies to blocks, not to a flex container's own
+  // text), so flex centring centres what's actually drawn.
+  function label(t) { return '<span style="display:block;text-box:trim-both cap alphabetic">' + t + '</span>'; }
+  var html = '<span onclick="showAggDetail(' + args + ')" style="' + link + ';color:var(--bright)">' + label('&times;' + (group ? group.length : 1)) + '</span>';
   if (cross) return html;
   if (pf && !pf.archive) {
-    html += '<span onclick="buyMoreOf(' + p.id + ')" style="' + link + ';color:var(--green)">BUY</span>';
+    html += '<span onclick="buyMoreOf(' + p.id + ')" style="' + link + ';color:var(--green)">' + label('BUY') + '</span>';
   }
   if (p.sold) {
     var arch = group ? 'showArchiveMenuAgg(\'' + t + '\', this)' : 'showArchiveMenu(' + p.id + ', this)';
-    html += '<span onclick="' + arch + '" style="' + link + ';color:var(--bright)">&#8863; REALIZED</span>';
+    html += '<span onclick="' + arch + '" style="' + link + ';color:var(--bright)">' + label('&#8863; REALIZED') + '</span>';
   } else if (p.qty > 0) {
-    html += '<span onclick="showAggDetail(' + args + ')" style="' + link + ';color:var(--bright)">SELL</span>';
+    html += '<span onclick="showAggDetail(' + args + (group ? ',null' : '') + ',true)" style="' + link + ';color:var(--bright)">' + label('SELL') + '</span>';
   }
   return html;
 }
@@ -6911,7 +6922,7 @@ var _aggOverlayState = null;
 var _aggReturn = null;
 
 function editLotFromAggDetail(id) {
-  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur, lot: _aggDetailLot };
+  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur, lot: _aggDetailLot, sell: _aggDetailSell };
   closeAggDetailModal();
   // The form is a row in the table, but under aggregation individual lots have
   // no row of their own — only the group's representative does. Editing one
@@ -6942,7 +6953,7 @@ function scrollEditFormIntoView(id) {
   }, 0);
 }
 function deleteLotFromAggDetail(id) {
-  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur, lot: _aggDetailLot };
+  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur, lot: _aggDetailLot, sell: _aggDetailSell };
   closeAggDetailModal();
   removePosition(id);
   // removePosition returns straight away if the user declines, so the pending
@@ -6957,19 +6968,22 @@ function reopenAggDetailIfPending() {
   restoreAggregationIfSuspended();
   if (!r) return;
   render();
-  showAggDetail(r.ticker, r.sold, r.cur, r.lot);
+  showAggDetail(r.ticker, r.sold, r.cur, r.lot, r.sell);
 }
 // Any other navigation drops the pending return, so the modal can't resurface
 // somewhere it doesn't belong.
 function clearAggReturn() { _aggReturn = null; restoreAggregationIfSuspended(); }
 
-var _aggDetailTicker = null, _aggDetailSold = null, _aggDetailCur = null, _aggDetailLot = null;
+var _aggDetailTicker = null, _aggDetailSold = null, _aggDetailCur = null, _aggDetailLot = null, _aggDetailSell = false;
 
 // `lotId` narrows the window to that one lot — the ×1 of a single row.
-function showAggDetail(ticker, soldFlag, curCode, lotId) {
+// `forSell` is the SELL button's window: the same lots with a SELL per broker.
+// ×N and ✎ open it without — to look, edit and delete. Sold lots are moved to
+// realized from the expanded row's ⊟ REALIZED, never from here.
+function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
   var isSold = soldFlag === 1 || soldFlag === '1' || soldFlag === true;
   // Kept so an edit launched from here knows which modal to reopen.
-  _aggDetailTicker = ticker; _aggDetailSold = soldFlag; _aggDetailCur = curCode; _aggDetailLot = lotId || null;
+  _aggDetailTicker = ticker; _aggDetailSold = soldFlag; _aggDetailCur = curCode; _aggDetailLot = lotId || null; _aggDetailSell = !!forSell;
   var aggIsRealizedAll = isRealizedAllPositions();
   var aggIsAll = isAllPositions() || aggIsRealizedAll;
   // Collect the visible (filtered) positions matching this aggregation, so the
@@ -7096,7 +7110,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId) {
   // table grows beyond its container and scrolls horizontally inside the
   // wrapper, never pushing SELL or the broker label off-screen.
   function brokerSectionHtml(bd, idx) {
-    var sellBtn = (isSold || aggIsAll) ? '' :
+    var sellBtn = (isSold || aggIsAll || !forSell) ? '' :
       '<button id="aggSellBtn_' + idx + '" class="btn" onclick="showAggSellForm(' + idx + ')" style="padding:5px 14px;font-size:9px;letter-spacing:1px;border-color:var(--border);color:var(--bright)">SELL</button>';
     // Wrap BROKER + name in one span so flex space-between can't split them.
     var brokerLabel = '<span>'
@@ -7136,14 +7150,9 @@ function showAggDetail(ticker, soldFlag, curCode, lotId) {
   // For active: hidden sell form (revealed by per-broker SELL click).
   // Styled to match the single-position sell modal: title, two stacked
   // labelled inputs, SELL + CANCEL on one row.
-  // For sold: ⊟ REALIZED (acts on all sold positions regardless of broker).
   var actionHtml;
-  if (aggIsAll) {
-    actionHtml = ''; // cross-portfolio detail is read-only (no sell/archive)
-  } else if (isSold) {
-    actionHtml = '<div style="margin-top:14px;padding:0 8px;display:flex;justify-content:flex-end">'
-      + '<button class="btn" onclick="' + (lotId ? 'showArchiveMenu(' + lotId + ', this)' : 'showArchiveMenuAgg(\'' + ticker + '\', this)') + '">&#8863; REALIZED</button>'
-      + '</div>';
+  if (aggIsAll || isSold || !forSell) {
+    actionHtml = ''; // looking, or cross-portfolio (read-only): no sell form
   } else {
     actionHtml = '<div id="aggSellForm" style="display:none;margin-top:16px;margin-left:auto;max-width:300px;padding:14px 16px 10px;border:1px solid var(--border);background:var(--bg)">'
       + '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:12px">SELL ' + ticker + ' FROM <span id="aggSellFormBroker" style="color:var(--bright);letter-spacing:1px"></span></div>'
@@ -7170,7 +7179,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId) {
   modal.innerHTML = '<div style="background:var(--bg2);border:1px solid var(--border);padding:16px 8px 12px;min-width:280px;max-width:540px;width:100%;position:relative">'
     + '<button class="btn-icon" onclick="closeAggDetailModal()" style="position:absolute;top:8px;right:8px;font-size:16px">&#10005;</button>'
     + '<div style="margin:0 8px 12px">'
-    + '<span style="font-size:13px;color:var(--bright);font-weight:bold;letter-spacing:1px">' + ticker + '</span>'
+    + '<span style="font-size:13px;color:var(--bright);font-weight:bold;letter-spacing:1px">' + (forSell && !isSold && !aggIsAll ? 'SELL ' : '') + ticker + '</span>'
     + ' <span style="font-size:12px;letter-spacing:1px;color:var(--bright)">&times;' + allPositions.length + '</span>'
     + (isSold ? ' <span style="font-size:10px;color:var(--dim);letter-spacing:2px">SOLD</span>' : '')
     + '</div>'

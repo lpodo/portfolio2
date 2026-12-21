@@ -240,18 +240,16 @@ Source positions are unchanged — aggregation is display-only.
 
 #### Aggregation detail modal
 
-**×N** in the [expanded row](#expanded-row) — and SELL beside it — opens a modal listing the individual positions making up the aggregation, grouped by **broker** into subgroups. A single row's ×1 opens the same modal with just that lot. Each subgroup is self-contained:
+**×N** in the [expanded row](#expanded-row) opens a modal listing the individual positions making up the aggregation, grouped by **broker** into subgroups — to look, edit and delete. A single row's ×1 opens the same modal with just that lot. **SELL** beside it opens the same modal titled `SELL {ticker}`, with a SELL button in each subgroup. Each subgroup is self-contained:
 
-- Subgroup header: `BROKER {name}` on the left; for active aggregations, a **SELL** button on the right.
+- Subgroup header: `BROKER {name}` on the left; in the SELL modal, a **SELL** button on the right.
 - Column headers: QTY · ENTRY · CURRENT (or SOLD for sold aggregations) · P&L · % · BUY DATE, plus SELL DATE for sold aggregations.
 - Position rows sorted by purchase date ascending (FIFO), then by id as tiebreaker. Each row carries ✎ and ✕ for editing or deleting that individual lot without leaving the modal.
 - A subtotal row appears only if the subgroup has more than one position; with a single position the subtotal is suppressed as redundant.
 
 Positions without a `broker` field land in the subgroup of the current default broker. If no brokers are defined at all, every position appears under the literal label `default`.
 
-**Per-broker SELL form (active aggregations only):** clicking the subgroup's SELL button reveals an inline form asking QTY (max = subgroup quantity), SELL PRICE and SELL DATE — the date has to clear the purchase date of every lot the sale closes. The sell is applied FIFO within the subgroup — the oldest positions are sold first; partial sells split the boundary position as in single-position sells. Positions in other broker subgroups are untouched.
-
-**Sold aggregations:** the modal ends with a single **⊟ REALIZED** button that moves every sold position in the aggregation (across all brokers) to a chosen realized portfolio — or, under ×1, just that lot.
+**Per-broker SELL form (SELL modal only):** clicking the subgroup's SELL button reveals an inline form asking QTY (max = subgroup quantity), SELL PRICE and SELL DATE — the date has to clear the purchase date of every lot the sale closes. The sell is applied FIFO within the subgroup — the oldest positions are sold first; partial sells split the boundary position as in single-position sells. Positions in other broker subgroups are untouched.
 
 In [ALL POSITIONS](#all-positions), live or realized, the modal covers the ticker across every portfolio and is read-only.
 
@@ -584,7 +582,9 @@ Fields:
 - **BROKER** — the broker tagged on this lot, or the current default if none is set (see [Brokers](#brokers)). For an aggregation, the shared broker or a dim count like `2 brokers`.
 - **×N** — the number of lots: opens the [aggregation detail modal](#aggregation-detail-modal) with their dates, prices and per-lot ✎ / ✕. ×1 on a single lot shows just that lot. In cross-portfolio views it's the only action, read-only.
 - **BUY** — opens the Add form pre-filled for a top-up: same ticker, broker and ISIN, today's date, and the current price as the entry, leaving only the quantity to type. The ticker field also offers every symbol already held as suggestions, which saves retyping things like `PHYS-U.TO`. Not in realized portfolios.
-- **SELL** — opens the same modal as ×N, where the broker subgroup to sell from is chosen. A sold lot shows **⊟ REALIZED** instead, moving it to a realized portfolio.
+- **SELL** — opens the lots with a SELL per broker subgroup, where the one to sell from is chosen. A sold lot shows **⊟ REALIZED** instead, moving it — or every sold lot of an aggregation — to a realized portfolio.
+
+The three sit in thin frames as tall as the calculator icon beside them.
 - **Calculator** — a "what if it reaches X" pad for the ticker. Three linked fields — target price, change from entry, change from current — where typing in any one fills the other two, with the absolute gain or loss in the position's currency shown beneath. On an aggregated row it works from the group's weighted-average entry.
 - **ISIN** — identifier for the ticker, `—` if unknown; ✎ opens an editor. No free provider supplies ISINs (see [Cloudflare Worker](#cloudflare-worker)), so they're entered by hand. Overwriting or clearing an existing one asks for confirmation.
 - **CAT / REG / SEC / GRP** — [classification](#ticker-classification-fields) and group dropdowns, applying to the ticker everywhere it's held.
