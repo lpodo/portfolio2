@@ -1477,13 +1477,14 @@ function moreFetchAndRender(tab) {
 
 // The › that opens More, from the expanded row and the Fundamentals view's
 // sub-row. Styled as the expanded row's buttons (see lotActionsHtml): filled,
-// dark glyph, 18.75px tall — but square. Its blue is FUND_ACCENT dimmed to
+// dark glyph, 18.75px tall, and 2px wider than tall: an exact square reads
+// as narrower than it is. Its blue is FUND_ACCENT dimmed to
 // 75% (#4475b8): a solid block reads lighter than strokes of the same colour.
 // Not the calculator's 64% (#3a639d): alone in a line of small text, with
 // nothing beside it, that was too dark to find.
 function moreButtonHtml(ticker) {
   return '<span onclick="openMore(\'' + String(ticker).replace(/'/g, "\\'") + '\')" title="More"'
-    + ' style="display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:18.75px;height:18.75px;'
+    + ' style="display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:20.75px;height:18.75px;'
     + 'border-radius:2px;background:#4475b8;color:var(--bg);cursor:pointer;font-family:var(--font);font-size:15px;font-weight:bold;line-height:1;user-select:none;vertical-align:middle">&#8250;</span>';
 }
 
