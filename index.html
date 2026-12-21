@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.131';
+var APP_VERSION = 'v1.5.132';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -5089,7 +5089,8 @@ function setCalcHint(id, base, target, sym) {
 //          single lot, showing just it.
 //   BUY  — a new lot of the ticker; not in a realized portfolio.
 //   SELL — the same lots with a SELL per broker, where the broker is chosen.
-// Each in a thin frame exactly as tall as the calculator icon's body beside
+// Each framed in its own colour, as buttons are here — the dim frame belongs
+// to input fields — and exactly as tall as the calculator icon's body beside
 // them: that icon is 25px of 24 units whose body runs from y 3 to 21, so
 // 18 / 24 × 25 = 18.75px, and with the same 2-unit corners. Both are centred
 // in the row, so the frames line up with the icon edge to edge.
@@ -5105,7 +5106,7 @@ function lotActionsHtml(p, group) {
   var args = '\'' + t + '\',' + sold
     + (cross ? ',\'' + getPositionCurrencyCode(p) + '\'' : ',null')
     + (group ? '' : ',' + p.id);
-  var link = 'display:inline-flex;align-items:center;box-sizing:border-box;height:18.75px;padding:0 8px;border:1px solid var(--border);border-radius:2px;'
+  var link = 'display:inline-flex;align-items:center;box-sizing:border-box;height:18.75px;padding:0 8px;border:1px solid currentColor;border-radius:2px;'
     + 'white-space:nowrap;cursor:pointer;font-weight:bold;font-size:10px;letter-spacing:1px;line-height:1';
   // Centre the capitals, not the line box: a line box keeps room below the
   // baseline for descenders these labels never have, which leaves the text
@@ -7111,7 +7112,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
   // wrapper, never pushing SELL or the broker label off-screen.
   function brokerSectionHtml(bd, idx) {
     var sellBtn = (isSold || aggIsAll || !forSell) ? '' :
-      '<button id="aggSellBtn_' + idx + '" class="btn" onclick="showAggSellForm(' + idx + ')" style="padding:5px 14px;font-size:9px;letter-spacing:1px;border-color:var(--border);color:var(--bright)">SELL</button>';
+      '<button id="aggSellBtn_' + idx + '" class="btn" onclick="showAggSellForm(' + idx + ')" style="padding:5px 14px;font-size:9px;letter-spacing:1px;border-color:currentColor;color:var(--bright)">SELL</button>';
     // Wrap BROKER + name in one span so flex space-between can't split them.
     var brokerLabel = '<span>'
                     + '<span style="font-size:9px;color:var(--dim);letter-spacing:2px">BROKER&nbsp;</span>'
