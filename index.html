@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.139';
+var APP_VERSION = 'v1.5.140';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -1711,10 +1711,7 @@ function openPortfolioMenu(btn, pids, action, emptyText) {
       return '<div onclick="' + action(pid) + '" style="padding:9px 14px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--border);color:var(--bright)">' + portfolios[pid].name + '</div>';
     }).join('');
   }
-  var rect = btn.getBoundingClientRect();
-  menu.style.top = (rect.bottom + 4) + 'px';
-  menu.style.right = (window.innerWidth - rect.right) + 'px';
-  menu.style.left = 'auto';
+  placeMenuUnder(menu, btn);
   menu.style.display = 'block';
   setTimeout(function() {
     document.addEventListener('click', closeMoveMenuOutside);
@@ -1727,6 +1724,23 @@ function closeMoveMenuOutside(e) {
     menu.style.display = 'none';
     document.removeEventListener('click', closeMoveMenuOutside);
   }
+}
+
+// Puts a dropdown menu under `btn`, right-aligned to it, as suits the buttons
+// at a row's right end. One near the left edge (BUY, ⊟ TO REALIZED in the
+// expanded row) would push it off-screen, so there it opens rightward instead.
+function placeMenuUnder(menu, btn) {
+  var rect = btn.getBoundingClientRect();
+  menu.style.top = (rect.bottom + 4) + 'px';
+  menu.style.left = 'auto';
+  menu.style.right = (window.innerWidth - rect.right) + 'px';
+  var shown = menu.style.display;
+  menu.style.display = 'block';
+  if (menu.getBoundingClientRect().left < 8) {
+    menu.style.right = 'auto';
+    menu.style.left = Math.max(8, rect.left) + 'px';
+  }
+  menu.style.display = shown;
 }
 
 function closePortfolioMenu() {
@@ -1798,10 +1812,7 @@ function showArchiveMenuMulti(ids, btn) {
   }
 
   // Position menu near button
-  var rect = btn.getBoundingClientRect();
-  menu.style.top = (rect.bottom + 4) + 'px';
-  menu.style.right = (window.innerWidth - rect.right) + 'px';
-  menu.style.left = 'auto';
+  placeMenuUnder(menu, btn);
   menu.style.display = 'block';
   setTimeout(function() {
     document.addEventListener('click', closeArchiveMenuOutside);
@@ -1885,10 +1896,7 @@ function archiveBondPosition(posId, btn) {
   }
 
   if (btn) {
-    var rect = btn.getBoundingClientRect();
-    menu.style.top = (rect.bottom + 4) + 'px';
-    menu.style.right = (window.innerWidth - rect.right) + 'px';
-    menu.style.left = 'auto';
+    placeMenuUnder(menu, btn);
   }
   menu.style.display = 'block';
   setTimeout(function() {
@@ -1977,10 +1985,7 @@ function showMoveBondMenu(posId, btn) {
   }
 
   if (btn) {
-    var rect = btn.getBoundingClientRect();
-    menu.style.top = (rect.bottom + 4) + 'px';
-    menu.style.right = (window.innerWidth - rect.right) + 'px';
-    menu.style.left = 'auto';
+    placeMenuUnder(menu, btn);
   }
   menu.style.display = 'block';
   setTimeout(function() {
@@ -2496,10 +2501,7 @@ function showMoveCashEntryMenu(eid, btn) {
         + '</div>';
     }).join('');
   }
-  var rect = btn.getBoundingClientRect();
-  menu.style.top = (rect.bottom + 4) + 'px';
-  menu.style.right = (window.innerWidth - rect.right) + 'px';
-  menu.style.left = 'auto';
+  placeMenuUnder(menu, btn);
   menu.style.display = 'block';
   setTimeout(function() {
     document.addEventListener('click', closeMoveCashEntryMenuOutside);
