@@ -572,7 +572,7 @@ What drops out where:
 
 - **Non-securities** (`INDEX`, `CURRENCY`, `FUTURE`, …) keep only EXCHANGE and TYPE — an index has no ISIN, broker or sector.
 - **Watchlists** omit the purchase row: nothing was bought there.
-- In **realized portfolios** the purchase row has ×N and ⊟ REALIZED, without BUY.
+- In **realized portfolios** the purchase row has ×N and ⊟ TO REALIZED, without BUY.
 - **Realized portfolios** stop after the classification row. Flag, note and alerts are for positions still being decided about.
 - A **sold lot in a live portfolio** keeps everything — it's still a ticker you're working with.
 
@@ -580,9 +580,9 @@ Fields:
 
 - **⟲ history** — every lot of the ticker across your stock portfolios, live and realized, in one window (see [Ticker history](#ticker-history)). Shown for stocks and ETFs in every context, watchlists and realized included.
 - **BROKER** — the broker tagged on this lot, or the current default if none is set (see [Brokers](#brokers)). For an aggregation, the shared broker or a dim count like `2 brokers`.
-- **×N** — the number of lots: opens the [aggregation detail modal](#aggregation-detail-modal) with their dates, prices and per-lot ✎ / ✕. ×1 on a single lot shows just that lot. In cross-portfolio views it's the only action, read-only.
+- **×N** — the number of lots: opens the [aggregation detail modal](#aggregation-detail-modal) with their dates, prices and per-lot ✎ / ✕. ×1 on a single lot shows just that lot. In cross-portfolio views it's the only action, read-only. Not shown for watchlist entries (qty 0) in regular portfolios.
 - **BUY** — opens the Add form pre-filled for a top-up: same ticker, broker and ISIN, today's date, and the current price as the entry, leaving only the quantity to type. The ticker field also offers every symbol already held as suggestions, which saves retyping things like `PHYS-U.TO`. Not in realized portfolios.
-- **SELL** — opens the lots with a SELL per broker subgroup, where the one to sell from is chosen. A sold lot shows **⊟ REALIZED** instead, moving it — or every sold lot of an aggregation — to a realized portfolio.
+- **SELL** — opens the lots with a SELL per broker subgroup, where the one to sell from is chosen. A sold lot shows **⊟ TO REALIZED** instead, moving it — or every sold lot of an aggregation — to a realized portfolio.
 
 The buttons are filled in their colour, as tall as the calculator icon beside them; BUY and SELL share one width.
 - **Calculator** — a "what if it reaches X" pad for the ticker. Three linked fields — target price, change from entry, change from current — where typing in any one fills the other two, with the absolute gain or loss in the position's currency shown beneath. On an aggregated row it works from the group's weighted-average entry.

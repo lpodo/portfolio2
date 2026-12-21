@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.134';
+var APP_VERSION = 'v1.5.135';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -5084,7 +5084,7 @@ function setCalcHint(id, base, target, sym) {
 }
 
 // The lot actions of the purchase row, after BROKER: ×N, BUY, then SELL — or
-// ⊟ REALIZED for sold lots.
+// ⊟ TO REALIZED for sold lots.
 //   ×N   — the lot breakdown window, to look, edit and delete; ×1 for a
 //          single lot, showing just it.
 //   BUY  — a new lot of the ticker; not in a realized portfolio.
@@ -5094,7 +5094,7 @@ function setCalcHint(id, base, target, sym) {
 // icon's body beside them: that icon is 25px of 24 units whose body runs from
 // y 3 to 21, so 18 / 24 × 25 = 18.75px, with the same 2-unit corners. Both are
 // centred in the row, so they line up with the icon edge to edge. BUY and SELL
-// are related actions and share one width; ×N and ⊟ REALIZED fit their text.
+// are related actions and share one width; ×N and ⊟ TO REALIZED fit their text.
 // Fills are dimmed the way the calculator is against MORE's blue (#3a639d is
 // 64% of #5b9cf6): a solid block reads lighter than strokes of the same
 // colour, so --bright and --green are taken down to 64% for these blocks.
@@ -5120,14 +5120,16 @@ function lotActionsHtml(p, group) {
   // and baseline (text-box applies to blocks, not to a flex container's own
   // text), so flex centring centres what's actually drawn.
   function label(t) { return '<span style="display:block;text-box:trim-both cap alphabetic">' + t + '</span>'; }
-  var html = '<span onclick="showAggDetail(' + args + ')" style="' + link + ';background:' + light + '">' + label('&times;' + (group ? group.length : 1)) + '</span>';
+  // A watchlist entry (unsold, qty 0) has no lots to open, so no ×N.
+  var watch = !p.sold && (group ? group : [p]).every(function(x) { return !(x.qty > 0); });
+  var html = watch ? '' : '<span onclick="showAggDetail(' + args + ')" style="' + link + ';background:' + light + '">' + label('&times;' + (group ? group.length : 1)) + '</span>';
   if (cross) return html;
   if (pf && !pf.archive) {
     html += '<span onclick="buyMoreOf(' + p.id + ')" style="' + link + pair + ';background:' + green + '">' + label('BUY') + '</span>';
   }
   if (p.sold) {
     var arch = group ? 'showArchiveMenuAgg(\'' + t + '\', this)' : 'showArchiveMenu(' + p.id + ', this)';
-    html += '<span onclick="' + arch + '" style="' + link + ';background:' + light + '">' + label('&#8863; REALIZED') + '</span>';
+    html += '<span onclick="' + arch + '" style="' + link + ';background:' + light + '">' + label('&#8863; TO REALIZED') + '</span>';
   } else if (p.qty > 0) {
     html += '<span onclick="showAggDetail(' + args + (group ? ',null' : '') + ',true)" style="' + link + pair + ';background:' + light + '">' + label('SELL') + '</span>';
   }
@@ -6986,7 +6988,7 @@ var _aggDetailTicker = null, _aggDetailSold = null, _aggDetailCur = null, _aggDe
 // `lotId` narrows the window to that one lot — the ×1 of a single row.
 // `forSell` is the SELL button's window: the same lots with a SELL per broker.
 // ×N and ✎ open it without — to look, edit and delete. Sold lots are moved to
-// realized from the expanded row's ⊟ REALIZED, never from here.
+// realized from the expanded row's ⊟ TO REALIZED, never from here.
 function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
   var isSold = soldFlag === 1 || soldFlag === '1' || soldFlag === true;
   // Kept so an edit launched from here knows which modal to reopen.
