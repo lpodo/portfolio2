@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.133';
+var APP_VERSION = 'v1.5.134';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -5095,6 +5095,9 @@ function setCalcHint(id, base, target, sym) {
 // y 3 to 21, so 18 / 24 × 25 = 18.75px, with the same 2-unit corners. Both are
 // centred in the row, so they line up with the icon edge to edge. BUY and SELL
 // are related actions and share one width; ×N and ⊟ REALIZED fit their text.
+// Fills are dimmed the way the calculator is against MORE's blue (#3a639d is
+// 64% of #5b9cf6): a solid block reads lighter than strokes of the same
+// colour, so --bright and --green are taken down to 64% for these blocks.
 // Cross-portfolio views resolve no single lot, so they keep only ×N, read-only.
 // `group` is the aggregate's lots, or absent for a single lot.
 function lotActionsHtml(p, group) {
@@ -5110,22 +5113,23 @@ function lotActionsHtml(p, group) {
   var link = 'display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;height:18.75px;padding:0 8px;border-radius:2px;'
     + 'color:var(--bg);white-space:nowrap;cursor:pointer;font-weight:bold;font-size:10px;letter-spacing:1px;line-height:1';
   var pair = ';min-width:50px';
+  var light = '#91949a', green = '#00a357';
   // Centre the capitals, not the line box: a line box keeps room below the
   // baseline for descenders these labels never have, which leaves the text
   // sitting high in the frame. The label goes in a block trimmed to cap height
   // and baseline (text-box applies to blocks, not to a flex container's own
   // text), so flex centring centres what's actually drawn.
   function label(t) { return '<span style="display:block;text-box:trim-both cap alphabetic">' + t + '</span>'; }
-  var html = '<span onclick="showAggDetail(' + args + ')" style="' + link + ';background:var(--bright)">' + label('&times;' + (group ? group.length : 1)) + '</span>';
+  var html = '<span onclick="showAggDetail(' + args + ')" style="' + link + ';background:' + light + '">' + label('&times;' + (group ? group.length : 1)) + '</span>';
   if (cross) return html;
   if (pf && !pf.archive) {
-    html += '<span onclick="buyMoreOf(' + p.id + ')" style="' + link + pair + ';background:var(--green)">' + label('BUY') + '</span>';
+    html += '<span onclick="buyMoreOf(' + p.id + ')" style="' + link + pair + ';background:' + green + '">' + label('BUY') + '</span>';
   }
   if (p.sold) {
     var arch = group ? 'showArchiveMenuAgg(\'' + t + '\', this)' : 'showArchiveMenu(' + p.id + ', this)';
-    html += '<span onclick="' + arch + '" style="' + link + ';background:var(--bright)">' + label('&#8863; REALIZED') + '</span>';
+    html += '<span onclick="' + arch + '" style="' + link + ';background:' + light + '">' + label('&#8863; REALIZED') + '</span>';
   } else if (p.qty > 0) {
-    html += '<span onclick="showAggDetail(' + args + (group ? ',null' : '') + ',true)" style="' + link + pair + ';background:var(--bright)">' + label('SELL') + '</span>';
+    html += '<span onclick="showAggDetail(' + args + (group ? ',null' : '') + ',true)" style="' + link + pair + ';background:' + light + '">' + label('SELL') + '</span>';
   }
   return html;
 }
@@ -7114,7 +7118,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
   // wrapper, never pushing SELL or the broker label off-screen.
   function brokerSectionHtml(bd, idx) {
     var sellBtn = (isSold || aggIsAll || !forSell) ? '' :
-      '<button id="aggSellBtn_' + idx + '" class="btn" onclick="showAggSellForm(' + idx + ')" style="padding:5px 14px;font-size:9px;letter-spacing:1px;font-weight:bold;border-color:var(--bright);background:var(--bright);color:var(--bg)">SELL</button>';
+      '<button id="aggSellBtn_' + idx + '" class="btn" onclick="showAggSellForm(' + idx + ')" style="padding:5px 14px;font-size:9px;letter-spacing:1px;font-weight:bold;border-color:#91949a;background:#91949a;color:var(--bg)">SELL</button>';
     // Wrap BROKER + name in one span so flex space-between can't split them.
     var brokerLabel = '<span>'
                     + '<span style="font-size:9px;color:var(--dim);letter-spacing:2px">BROKER&nbsp;</span>'
