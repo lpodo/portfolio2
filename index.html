@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.136';
+var APP_VERSION = 'v1.5.138';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -11236,12 +11236,6 @@ function render() {
         var pClass = calc.profitPct !== null ? (calc.profitPct >= 0 ? 'pos' : 'neg') : '';
         var isEditing = editingBondPosId === pos.id;
         var isExpanded = expandedBondPosId === pos.id;
-        var actionBtn = '';
-        if (calc.isClosed) {
-          actionBtn = '<button class="btn-icon" onclick="archiveBondPosition(&apos;' + pos.id + '&apos;, this)" title="Move to Realized" style="font-size:14px;padding:0 4px;color:var(--dim)">&#8863;</button>';
-        } else if (!isWatchlist) {
-          actionBtn = '<button class="btn-icon" style="font-size:9px;letter-spacing:1px;padding:0 4px;color:var(--bright)" onclick="sellBondPosition(&apos;' + pos.id + '&apos;)">SELL</button>';
-        }
         rows += '<tr style="' + rowStyle + '">'
           + '<td style="text-align:left;cursor:pointer;white-space:nowrap" onclick="toggleExpandedBondPos(&apos;' + pos.id + '&apos;)">' + calc.bond.name + '</td>'
           + '<td style="white-space:nowrap">' + pos.purchaseDate + '</td>'
@@ -11253,7 +11247,6 @@ function render() {
           + '<td class="' + pClass + '">' + (calc.profitPct !== null ? f2(calc.profitPct) + '%' : '—') + '</td>'
           + '<td class="' + pClass + '">' + (calc.annualYield !== null ? f2(calc.annualYield) + '%' : '—') + '</td>'
           + '<td style="white-space:nowrap">'
-            + actionBtn
             + (bp.archive ? '' : '<button class="btn-icon" onclick="showMoveBondMenu(&apos;' + pos.id + '&apos;, this)" title="Move to portfolio" style="font-size:17px;padding:0 4px;line-height:1">&#8680;</button>')
             + '<button class="btn-icon" onclick="editBondPosition(&apos;' + pos.id + '&apos;)" style="' + (isEditing ? 'color:var(--green)' : '') + '">&#9998;</button>'
             + '<button class="btn-icon" onclick="deleteBondPosition(&apos;' + pos.id + '&apos;)" style="color:var(--red)">&#10005;</button>'
@@ -11273,6 +11266,15 @@ function render() {
             sellExtras = '<div><span style="color:var(--dim)">SELL PRICE</span> <span style="color:var(--bright)">' + f2(pos.sellCleanPrice) + '%</span></div>'
               + '<div><span style="color:var(--dim)">SELL ACCRUED</span> <span style="color:var(--bright)">' + calc.currSym + f2(pos.sellAccruedInterest) + '</span></div>';
           }
+          // SELL, or ⊟ TO REALIZED once sold or matured — as in a stock's
+          // expanded row (see lotActionsHtml), sized to the › frame beside it:
+          // 14px of text, 4px padding and 1px border each way make it 24px.
+          var bondBtn = 'display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;height:24px;padding:0 8px;border-radius:3px;margin-left:-6px;'
+            + 'background:#91949a;color:var(--bg);white-space:nowrap;cursor:pointer;font-weight:bold;font-size:10px;letter-spacing:1px;line-height:1';
+          var bondActionHtml = calc.isClosed
+            ? '<span onclick="archiveBondPosition(&apos;' + pos.id + '&apos;, this)" style="' + bondBtn + '"><span style="display:block;text-box:trim-both cap alphabetic">&#8863; TO REALIZED</span></span>'
+            : isWatchlist ? ''
+            : '<span onclick="sellBondPosition(&apos;' + pos.id + '&apos;)" style="' + bondBtn + ';min-width:50px"><span style="display:block;text-box:trim-both cap alphabetic">SELL</span></span>';
           rows += '<tr><td colspan="10" style="padding:8px 8px 10px;background:var(--bg2)">'
             + '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:10px">'
             +   '<div><span style="color:var(--dim)">' + leftLabel + '</span> <span style="color:var(--bright)">' + leftDate + '</span></div>'
@@ -11280,6 +11282,8 @@ function render() {
             +   '<div><span style="color:var(--dim)">BODY P&amp;L</span> ' + fmtBondBody(calc.bodyPL, calc.currSym) + '</div>'
             +   '<div><span style="color:var(--dim)">COUPON INC</span> ' + fmtBondCoupon(calc.couponIncome, calc.currSym) + '</div>'
             +   '<button onclick="openBondPosDetail(&apos;' + pos.id + '&apos;)" style="background:transparent;color:var(--bright);font-family:var(--font);font-size:14px;padding:4px 12px;border:1px solid var(--border);border-radius:3px;cursor:pointer;line-height:1" title="Full details">&rsaquo;</button>'
+            +   bondActionHtml
+
             + '</div>'
             + '</td></tr>';
         }

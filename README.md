@@ -119,7 +119,7 @@ Portfolios in the **REALIZED** tab hold closed positions and show their actual r
 **Bonds:**
 
 - Show closed bond positions: sold bonds (with sell date, sell clean price, sell accrued interest) and matured bonds.
-- Populated by moving sold or matured bonds in via the ⊟ button — they don't accept direct position add.
+- Populated by moving sold or matured bonds in via **⊟ TO REALIZED** — they don't accept direct position add.
 
 **Deposits:**
 
@@ -690,13 +690,13 @@ Remaining coupons are calculated by stepping back from the maturity date in coup
 
 ### Selling bonds
 
-Bonds can be sold before maturity via the **SELL** button on a position row.
+Bonds can be sold before maturity via the **SELL** button in the position's expanded row, after ›.
 
 **Sell dialog:** asks for sell quantity (default: full position), sell date (defaults to today, or to the maturity date if it has already passed), clean price as % of par (default 100), and accrued interest (default 0). A **PREVIEW** button computes and shows BODY P&L, COUPON INCOME, total PROFIT, RETURN, and ANN.YIELD before committing; the button then changes to **CONFIRM SELL** to apply the sale.
 
 **Partial sell:** if quantity < position qty, the position is split into two records — the sold portion (with sell-side params) and the remainder (active, unchanged buy-side params).
 
-**Sold bonds:** marked with `sold: true` and the sell-side fields. They are excluded from active totals and contribute to a separate **SOLD** totals bar in the bond portfolio view. The sell-side params can be corrected via ✎. Use the ⊟ button to move a sold or matured bond to a Bonds portfolio in REALIZED.
+**Sold bonds:** marked with `sold: true` and the sell-side fields. They are excluded from active totals and contribute to a separate **SOLD** totals bar in the bond portfolio view. The sell-side params can be corrected via ✎. **⊟ TO REALIZED**, in the expanded row in place of SELL, moves a sold or matured bond to a Bonds portfolio in REALIZED.
 
 For sold bonds, **Profit** uses the sell-side dirty price instead of par + total coupons, and **coupons received** counts only coupons in `(purchaseDate, sellDate]`.
 
