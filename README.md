@@ -584,7 +584,7 @@ Fields:
 - **BUY** — opens the Add form pre-filled for a top-up: same ticker, broker and ISIN, today's date, and the current price as the entry, leaving only the quantity to type. The ticker field also offers every symbol already held as suggestions, which saves retyping things like `PHYS-U.TO`. Not in realized portfolios.
 - **SELL** — opens the lots with a SELL per broker subgroup, where the one to sell from is chosen. A sold lot shows **⊟ REALIZED** instead, moving it — or every sold lot of an aggregation — to a realized portfolio.
 
-The three sit in thin frames as tall as the calculator icon beside them.
+The buttons are filled in their colour, as tall as the calculator icon beside them; BUY and SELL share one width.
 - **Calculator** — a "what if it reaches X" pad for the ticker. Three linked fields — target price, change from entry, change from current — where typing in any one fills the other two, with the absolute gain or loss in the position's currency shown beneath. On an aggregated row it works from the group's weighted-average entry.
 - **ISIN** — identifier for the ticker, `—` if unknown; ✎ opens an editor. No free provider supplies ISINs (see [Cloudflare Worker](#cloudflare-worker)), so they're entered by hand. Overwriting or clearing an existing one asks for confirmation.
 - **CAT / REG / SEC / GRP** — [classification](#ticker-classification-fields) and group dropdowns, applying to the ticker everywhere it's held.
