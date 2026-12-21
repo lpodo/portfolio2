@@ -434,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.138';
+var APP_VERSION = 'v1.5.139';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -1686,19 +1686,29 @@ function showMoveMenuAgg(ticker, soldFlag, btn) {
   showMoveMenuMulti(ids, btn);
 }
 
+// Regular portfolios — not realized, not watchlist — by name, without `except`.
+function regularPortfolioIds(except) {
+  return Object.keys(portfolios).filter(function(pid) {
+    return !portfolios[pid].archive && !portfolios[pid].watchlist && pid !== except;
+  }).sort(function(a,b) { return portfolios[a].name.localeCompare(portfolios[b].name); });
+}
+
 function showMoveMenuMulti(ids, btn) {
   movePosIds = ids;
+  openPortfolioMenu(btn, regularPortfolioIds(currentPortfolioId),
+    function(pid) { return 'moveToPortfolio(&apos;' + pid + '&apos;)'; }, 'No portfolios to move to');
+}
+
+// The portfolio-picking dropdown under `btn`, shared by ⇨ and BUY: one entry
+// per id, `action(pid)` its onclick.
+function openPortfolioMenu(btn, pids, action, emptyText) {
   var menu = document.getElementById('movePosMenu');
   var list = document.getElementById('movePosMenuList');
-  // Show only active (non-archive, non-watchlist) portfolios, excluding current
-  var targetPids = Object.keys(portfolios).filter(function(pid) {
-    return !portfolios[pid].archive && !portfolios[pid].watchlist && pid !== currentPortfolioId;
-  }).sort(function(a,b) { return portfolios[a].name.localeCompare(portfolios[b].name); });
-  if (targetPids.length === 0) {
-    list.innerHTML = '<div style="padding:10px 12px;font-size:11px;color:var(--dim)">No portfolios to move to</div>';
+  if (pids.length === 0) {
+    list.innerHTML = '<div style="padding:10px 12px;font-size:11px;color:var(--dim)">' + emptyText + '</div>';
   } else {
-    list.innerHTML = targetPids.map(function(pid) {
-      return '<div onclick="moveToPortfolio(&apos;' + pid + '&apos;)" style="padding:9px 14px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--border);color:var(--bright)">' + portfolios[pid].name + '</div>';
+    list.innerHTML = pids.map(function(pid) {
+      return '<div onclick="' + action(pid) + '" style="padding:9px 14px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--border);color:var(--bright)">' + portfolios[pid].name + '</div>';
     }).join('');
   }
   var rect = btn.getBoundingClientRect();
@@ -1719,9 +1729,13 @@ function closeMoveMenuOutside(e) {
   }
 }
 
-function moveToPortfolio(targetPid) {
+function closePortfolioMenu() {
   document.getElementById('movePosMenu').style.display = 'none';
   document.removeEventListener('click', closeMoveMenuOutside);
+}
+
+function moveToPortfolio(targetPid) {
+  closePortfolioMenu();
   if (!movePosIds || !movePosIds.length) return;
   // Preserve array order — toMove iterated in source order, appended to
   // target in same order. New IDs use Date.now() + i to avoid collisions
@@ -4865,19 +4879,32 @@ function refreshKnownTickersList() {
 function buyMoreOf(id) {
   var pos = positions.find(function(p) { return p.id === id; });
   if (!pos) return;
+  // Same broker as the lot being topped up, which is nearly always right.
+  fillBuyForm(pos.ticker, pos.broker);
+}
 
+// Prefills the Add form for a purchase of `ticker` in the open portfolio and
+// puts the cursor in QTY.
+function fillBuyForm(ticker, broker) {
   var t = document.getElementById('fTicker');
   var q = document.getElementById('fQty');
   var e = document.getElementById('fEntry');
   var d = document.getElementById('fDate');
   if (!t || !q || !e) return;
 
-  t.value = pos.ticker;
+  t.value = ticker;
   q.value = '';
-  // The price now is the natural starting point for a purchase today; the
-  // original entry price would be misleading.
-  var cur = getPositionCurrent(pos);
+  // The market price now is the natural starting point for a purchase today:
+  // not the original entry, and not a sold lot's sale price. A ticker held only
+  // in watchlists or realized has none yet, so it's fetched.
+  var cur = getTickerLivePrice(ticker);
   e.value = (cur !== null && cur !== undefined) ? cur : '';
+  if (e.value === '') {
+    fetchPrice(ticker).then(function(r) {
+      // Only if the form still holds this purchase and the user hasn't typed.
+      if (t.value === ticker && e.value === '' && r && r.price) e.value = r.price;
+    }).catch(function() {});
+  }
   // Today, not the original purchase date — this is a new lot.
   if (d) d.value = todayLocalISO();
 
@@ -4889,12 +4916,11 @@ function buyMoreOf(id) {
   if (isinEl) isinEl.value = '';
   tryAutofillIsinInAddForm();
 
-  // Same broker as the lot being topped up, which is nearly always right.
   var broInput = document.getElementById('addBroker');
   var broTrigger = document.getElementById('dictTrigger_broAdd');
-  if (broInput && pos.broker) {
-    broInput.value = pos.broker;
-    if (broTrigger) broTrigger.textContent = pos.broker;
+  if (broInput && broker) {
+    broInput.value = broker;
+    if (broTrigger) broTrigger.textContent = broker;
   }
 
   // The form sits above the table; bring it into view before focusing, or the
@@ -4902,6 +4928,26 @@ function buyMoreOf(id) {
   var form = document.getElementById('stockAddForm');
   if (form && form.scrollIntoView) form.scrollIntoView({ block: 'center' });
   q.focus();
+}
+
+// BUY from a watchlist or realized portfolio, which take no purchases: the
+// lot goes to a regular portfolio, picked from the same menu as ⇨ uses, or
+// straight away when there's only one. That portfolio opens with the Add form
+// filled in, to finish there with QTY and ADD.
+var buyTicker = null;
+function buyElsewhere(ticker, btn) {
+  var pids = regularPortfolioIds(null);
+  if (pids.length === 1) { buyInPortfolio(pids[0], ticker); return; }
+  buyTicker = ticker;
+  openPortfolioMenu(btn, pids, function(pid) { return 'buyInPortfolio(&apos;' + pid + '&apos;)'; }, 'No regular portfolios');
+}
+function buyInPortfolio(pid, ticker) {
+  closePortfolioMenu();
+  ticker = ticker || buyTicker;
+  buyTicker = null;
+  if (!ticker || !portfolios[pid]) return;
+  switchPortfolio(pid);
+  fillBuyForm(ticker, null);
 }
 
 // "What if it reaches X" — the move from the entry price and from the price
@@ -5082,7 +5128,9 @@ function setCalcHint(id, base, target, sym) {
 // ⊟ TO REALIZED for sold lots.
 //   ×N   — the lot breakdown window, to look, edit and delete; ×1 for a
 //          single lot, showing just it.
-//   BUY  — a new lot of the ticker; not in a realized portfolio.
+//   BUY  — a new lot of the ticker: here in a regular portfolio; from a
+//          watchlist or realized portfolio, in a regular one picked from a
+//          menu (stocks and ETFs only). A watchlist portfolio shows BUY alone.
 //   SELL — the same lots with a SELL per broker, where the broker is chosen.
 // Inverse: filled in the label's colour, dark text — outlined, buttons this
 // low read as badges rather than controls. Exactly as tall as the calculator
@@ -5119,9 +5167,11 @@ function lotActionsHtml(p, group) {
   var watch = !p.sold && (group ? group : [p]).every(function(x) { return !(x.qty > 0); });
   var html = watch ? '' : '<span onclick="showAggDetail(' + args + ')" style="' + link + ';background:' + light + '">' + label('&times;' + (group ? group.length : 1)) + '</span>';
   if (cross) return html;
-  if (pf && !pf.archive) {
-    html += '<span onclick="buyMoreOf(' + p.id + ')" style="' + link + pair + ';background:' + green + '">' + label('BUY') + '</span>';
-  }
+  var away = pf && (pf.archive || pf.watchlist);
+  var buy = !pf ? '' : !away ? 'buyMoreOf(' + p.id + ')' : isRealSecurity(p) ? 'buyElsewhere(\'' + t + '\', this)' : '';
+  var buyHtml = buy ? '<span onclick="' + buy + '" style="' + link + pair + ';background:' + green + '">' + label('BUY') + '</span>' : '';
+  if (pf && pf.watchlist) return buyHtml;
+  html += buyHtml;
   if (p.sold) {
     var arch = group ? 'showArchiveMenuAgg(\'' + t + '\', this)' : 'showArchiveMenu(' + p.id + ', this)';
     html += '<span onclick="' + arch + '" style="' + link + ';background:' + light + '">' + label('&#8863; TO REALIZED') + '</span>';
@@ -5299,12 +5349,16 @@ function buildExpandedInner(p) {
   identParts += '<span style="white-space:nowrap"><span style="opacity:0.6">EXCHANGE</span> <span style="color:var(--bright)">' + (getPositionExchange(p) || '\u2014') + '</span></span>'
     + '<span style="white-space:nowrap"><span style="opacity:0.6">TYPE</span> <span style="color:var(--bright)">' + (getPositionInstrumentType(p) || '\u2014') + '</span></span>';
 
-  // How it was bought: hidden in a watchlist, where nothing was. Ends with the
-  // top-up action, so it reads as a continuation — bought here, then, buy more.
+  // How it was bought, ending with the top-up action, so it reads as a
+  // continuation — bought here, then, buy more. In a watchlist, where nothing
+  // was bought, just BUY.
   var pfHere = currentPortfolio();
   var isWatchlistHere = !!(pfHere && pfHere.watchlist);
   var purchaseParts = '';
-  if (isSecurity && !isWatchlistHere) {
+  if (isWatchlistHere) {
+    // Nothing was bought here, so only the way to buy: BUY alone.
+    purchaseParts = lotActionsHtml(p, null);
+  } else if (isSecurity) {
     // Dates are in the ×N window, one click away.
     purchaseParts = '<span style="white-space:nowrap"><span style="opacity:0.6">BROKER</span> <span style="color:var(--bright)">' + (getPositionBrokerDisplay(p) || '\u2014') + '</span></span>'
       + lotActionsHtml(p, null)
@@ -5385,7 +5439,9 @@ function buildExpandedInnerAgg(p, group) {
   var aggPf = currentPortfolio();
   var aggIsWatchlist = !!(aggPf && aggPf.watchlist);
   var aggPurchaseParts = '';
-  if (isSecurity && !aggIsWatchlist) {
+  if (aggIsWatchlist) {
+    aggPurchaseParts = lotActionsHtml(p, group);
+  } else if (isSecurity) {
     aggPurchaseParts = '<span style="white-space:nowrap"><span style="opacity:0.6">BROKER</span> ' + brokerValueHtml + '</span>'
       + lotActionsHtml(p, group)
       + calcLinkHtml(p);

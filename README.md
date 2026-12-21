@@ -571,8 +571,8 @@ ALERTS  > 920  ✕    [>] [price] [+]
 What drops out where:
 
 - **Non-securities** (`INDEX`, `CURRENCY`, `FUTURE`, …) keep only EXCHANGE and TYPE — an index has no ISIN, broker or sector.
-- **Watchlists** omit the purchase row: nothing was bought there.
-- In **realized portfolios** the purchase row has ×N and ⊟ TO REALIZED, without BUY.
+- **Watchlists** reduce the purchase row to BUY alone, for stocks and ETFs: nothing was bought there.
+- In **realized portfolios** the purchase row has ×N, BUY and ⊟ TO REALIZED.
 - **Realized portfolios** stop after the classification row. Flag, note and alerts are for positions still being decided about.
 - A **sold lot in a live portfolio** keeps everything — it's still a ticker you're working with.
 
@@ -581,7 +581,7 @@ Fields:
 - **⟲ history** — every lot of the ticker across your stock portfolios, live and realized, in one window (see [Ticker history](#ticker-history)). Shown for stocks and ETFs in every context, watchlists and realized included.
 - **BROKER** — the broker tagged on this lot, or the current default if none is set (see [Brokers](#brokers)). For an aggregation, the shared broker or a dim count like `2 brokers`.
 - **×N** — the number of lots: opens the [aggregation detail modal](#aggregation-detail-modal) with their dates, prices and per-lot ✎ / ✕. ×1 on a single lot shows just that lot. In cross-portfolio views it's the only action, read-only. Not shown for watchlist entries (qty 0) in regular portfolios.
-- **BUY** — opens the Add form pre-filled for a top-up: same ticker, broker and ISIN, today's date, and the current price as the entry, leaving only the quantity to type. The ticker field also offers every symbol already held as suggestions, which saves retyping things like `PHYS-U.TO`. Not in realized portfolios.
+- **BUY** — opens the Add form pre-filled for a top-up: same ticker, broker and ISIN, today's date, and the current price as the entry, leaving only the quantity to type. The ticker field also offers every symbol already held as suggestions, which saves retyping things like `PHYS-U.TO`. The price is the ticker's market price, never a sold lot's sale price. In a watchlist or realized portfolio, which take no purchases, BUY (stocks and ETFs only) first asks for a regular portfolio — the same menu as ⇨, skipped when there's only one — then opens it with the form filled in.
 - **SELL** — opens the lots with a SELL per broker subgroup, where the one to sell from is chosen. A sold lot shows **⊟ TO REALIZED** instead, moving it — or every sold lot of an aggregation — to a realized portfolio.
 
 The buttons are filled in their colour, as tall as the calculator icon beside them; BUY and SELL share one width.
