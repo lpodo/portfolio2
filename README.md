@@ -226,7 +226,7 @@ The last column's header is a toggle, green like MARKET's column menus: **NAME**
 
 ### Aggregation mode
 
-The ≡ button in the P&L table header (above the action buttons) collapses duplicate tickers into single rows for a cleaner view. Active separately for regular and realized portfolios; state persists across sessions. The ≡ icon turns green when enabled. The Weight view inherits the same mode automatically.
+Settings → **AGGREGATION** collapses duplicate tickers into single rows, in every portfolio, live and realized. On by default; the state persists across sessions. The Weight view follows the same mode.
 
 Aggregation rules:
 
@@ -236,17 +236,11 @@ Aggregation rules:
 
 Source positions are unchanged — aggregation is display-only.
 
-**Aggregation row buttons:** instead of the per-position SELL / ✎ / ✕ set, an aggregated row shows three actions:
-
-- **×N** (clickable) — opens the [aggregation detail modal](#aggregation-detail-modal) for the group.
-- **⇨ MOVE** — moves *all* positions in the aggregation to another portfolio in one operation.
-- **✕ DELETE** — deletes *all* positions in the aggregation with confirmation showing the count.
-
-There is no batch edit and no batch sell directly on the row — selling is done from the detail modal per broker subgroup (active) or there's a single MOVE TO REALIZED button (sold). Individual edits remain available by switching aggregation off.
+**Row buttons.** Every P&L row carries ⇨ MOVE, ✎ EDIT and ✕ DELETE. On an aggregated row they act on the group: ⇨ moves *all* its positions to another portfolio, ✕ deletes them all (the confirmation shows the count), and ✎ opens the [aggregation detail modal](#aggregation-detail-modal), where each lot is edited on its own. Selling and the lot breakdown are in the [expanded row](#expanded-row).
 
 #### Aggregation detail modal
 
-Clicking the **×N** button opens a modal listing the individual positions making up the aggregation, grouped by **broker** into subgroups. Each subgroup is self-contained:
+**×N** in the [expanded row](#expanded-row) — and SELL beside it — opens a modal listing the individual positions making up the aggregation, grouped by **broker** into subgroups. A single row's ×1 opens the same modal with just that lot. Each subgroup is self-contained:
 
 - Subgroup header: `BROKER {name}` on the left; for active aggregations, a **SELL** button on the right.
 - Column headers: QTY · ENTRY · CURRENT (or SOLD for sold aggregations) · P&L · % · BUY DATE, plus SELL DATE for sold aggregations.
@@ -257,7 +251,9 @@ Positions without a `broker` field land in the subgroup of the current default b
 
 **Per-broker SELL form (active aggregations only):** clicking the subgroup's SELL button reveals an inline form asking QTY (max = subgroup quantity), SELL PRICE and SELL DATE — the date has to clear the purchase date of every lot the sale closes. The sell is applied FIFO within the subgroup — the oldest positions are sold first; partial sells split the boundary position as in single-position sells. Positions in other broker subgroups are untouched.
 
-**Sold aggregations:** the modal ends with a single **⊟ MOVE TO REALIZED** button that moves every sold position in the aggregation (across all brokers) to a chosen realized portfolio.
+**Sold aggregations:** the modal ends with a single **⊟ REALIZED** button that moves every sold position in the aggregation (across all brokers) to a chosen realized portfolio — or, under ×1, just that lot.
+
+In [ALL POSITIONS](#all-positions), live or realized, the modal covers the ticker across every portfolio and is read-only.
 
 **Missing-date warning:** if any position in the aggregation lacks `purchaseDate`, a small `⚠` notice is shown below the table noting how many — these are treated as the oldest in FIFO order.
 
@@ -566,7 +562,7 @@ A held security in a live portfolio shows the lot's purchase details, the instru
 
 ```
 NVIDIA Corporation ⟲
-BROKER  ETrade   BUY DATE  2024-08-19   + buy more   🖩 calc
+BROKER  ETrade   ×2   BUY   SELL   🖩 calc
 ISIN  US67066G1040  ✎   EXCHANGE  NMS   TYPE  EQUITY
 CAT  AI & Semi ▾    REG  US ▾    SEC  Technology ▾    GRP  — ▾
 FLAG  review ▾
@@ -578,16 +574,17 @@ What drops out where:
 
 - **Non-securities** (`INDEX`, `CURRENCY`, `FUTURE`, …) keep only EXCHANGE and TYPE — an index has no ISIN, broker or sector.
 - **Watchlists** omit the purchase row: nothing was bought there.
+- In **realized portfolios** the purchase row has ×N and ⊟ REALIZED, without BUY.
 - **Realized portfolios** stop after the classification row. Flag, note and alerts are for positions still being decided about.
 - A **sold lot in a live portfolio** keeps everything — it's still a ticker you're working with.
 
 Fields:
 
 - **⟲ history** — every lot of the ticker across your stock portfolios, live and realized, in one window (see [Ticker history](#ticker-history)). Shown for stocks and ETFs in every context, watchlists and realized included.
-- **BROKER** — the broker tagged on this lot, or the current default if none is set (see [Brokers](#brokers)).
-- **BUY DATE** — the lot's `purchaseDate`, or `—` if not set.
-- **SELL DATE** — for a sold lot, right after BUY DATE: its `sellDate`, or `—` for lots sold before the field existed.
-- **+ buy more** — opens the Add form pre-filled for a top-up: same ticker, broker and ISIN, today's date, and the current price as the entry, leaving only the quantity to type. The ticker field also offers every symbol already held as suggestions, which saves retyping things like `PHYS-U.TO`.
+- **BROKER** — the broker tagged on this lot, or the current default if none is set (see [Brokers](#brokers)). For an aggregation, the shared broker or a dim count like `2 brokers`.
+- **×N** — the number of lots: opens the [aggregation detail modal](#aggregation-detail-modal) with their dates, prices and per-lot ✎ / ✕. ×1 on a single lot shows just that lot. In cross-portfolio views it's the only action, read-only.
+- **BUY** — opens the Add form pre-filled for a top-up: same ticker, broker and ISIN, today's date, and the current price as the entry, leaving only the quantity to type. The ticker field also offers every symbol already held as suggestions, which saves retyping things like `PHYS-U.TO`. Not in realized portfolios.
+- **SELL** — opens the same modal as ×N, where the broker subgroup to sell from is chosen. A sold lot shows **⊟ REALIZED** instead, moving it to a realized portfolio.
 - **Calculator** — a "what if it reaches X" pad for the ticker. Three linked fields — target price, change from entry, change from current — where typing in any one fills the other two, with the absolute gain or loss in the position's currency shown beneath. On an aggregated row it works from the group's weighted-average entry.
 - **ISIN** — identifier for the ticker, `—` if unknown; ✎ opens an editor. No free provider supplies ISINs (see [Cloudflare Worker](#cloudflare-worker)), so they're entered by hand. Overwriting or clearing an existing one asks for confirmation.
 - **CAT / REG / SEC / GRP** — [classification](#ticker-classification-fields) and group dropdowns, applying to the ticker everywhere it's held.
@@ -644,7 +641,7 @@ A full-screen overlay with additional Yahoo Finance information, organized into 
 
 Expanded rows are enabled for aggregated entries, with the following behavior on the four metadata lines:
 
-- **BROKER / BUY DATE / SELL DATE:** each (SELL DATE for a sold aggregation) shows the single shared value if all positions in the group agree, or a dim count (`2 brokers`, `2 dates`) if they differ. A missing date counts as its own value, so a mix of dated and undated lots reads as ambiguous rather than borrowing one date. The per-lot breakdown lives in the [aggregation detail modal](#aggregation-detail-modal).
+- **BROKER:** the single shared broker if all positions in the group agree, or a dim count (`2 brokers`) if they differ. Dates and the per-lot breakdown are behind ×N, in the [aggregation detail modal](#aggregation-detail-modal).
 - **Attributes (CAT / REG / SEC):** the app enforces identical attributes across all instances of the same ticker, so the values are read from any one position in the aggregated group (the first one).
 - **Notes:** all positions in the group share the same note — notes are keyed by ticker, not by position. The ✎ button opens the same editor as on an individual row, so notes are fully editable in aggregation mode.
 - **Alerts:** all positions in the group share the same alert set — alerts are keyed by ticker, not by position. The list shown in the aggregated row's expansion is the same set you'd see on any individual row of the same ticker. Delete and add controls work as in normal mode.
@@ -1169,7 +1166,7 @@ Primary on-device storage:
 - `pt_grp_dict` — GROUP dictionary
 - `pt_broker_dict` — BROKER dictionary
 - `pt_default_broker` — default broker name (used by `getPositionBroker` when a position has no explicit `broker`); falls back to the first dict entry if the stored value is missing
-- `pt_agg_active`, `pt_agg_archive` — aggregation mode state
+- `pt_agg` — aggregation mode
 - `pt_cloud_backend` — cloud storage backend: `jsonbin` (default) or `kv`
 - `pt_jbkey` — JSONBin master key
 - `pt_jbbin` — JSONBin bin ID

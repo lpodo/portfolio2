@@ -1160,7 +1160,7 @@ function isArchivePortfolio(p) {
   return !!(p && p.archive);
 }
 function isAggregated() {
-  return currentPortfolio().archive ? aggregatedModeArchive : aggregatedModeActive;
+  return aggregatedMode;
 }
 
 // ── Config & misc primitives ─────────────────────────────────

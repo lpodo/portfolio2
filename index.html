@@ -366,6 +366,14 @@
   <datalist id="renameTickerList"></datalist>
   <div class="api-status" id="renameTickerStatus"></div>
 
+  <div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin:14px 0 8px">AGGREGATION</div>
+  <div style="display:flex;align-items:center;margin-bottom:8px">
+    <label style="display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;font-size:9px;color:var(--dim);letter-spacing:2px;margin:0;min-width:0">
+      <input type="checkbox" id="aggChk" onchange="setAggregated(this.checked)" style="cursor:pointer;margin:0">
+      <span>LOTS OF ONE TICKER AS ONE ROW</span>
+    </label>
+  </div>
+
   <div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin:14px 0 8px">APPEARANCE</div>
   <button class="btn" onclick="openAppearance()">CUSTOMIZE</button>
 </div>
@@ -426,7 +434,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.5.127';
+var APP_VERSION = 'v1.5.129';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -805,7 +813,18 @@ function weightNameHeaderHtml() {
 }
 var switcherTab = 'active'; // 'active' (stocks), 'bonds', or 'archive'
 var positionClipboard = null;
-var aggregatedModeActive = localStorage.getItem('pt_agg_active') === '1';
+// Lots of one ticker shown as one row with ×N — one switch for every
+// portfolio, in Settings. Unset, it follows the two switches it replaced
+// (active / realized): on if either was; with neither, on.
+var aggregatedMode = (function() {
+  try {
+    var v = localStorage.getItem('pt_agg');
+    if (v !== null) return v === '1';
+    var a = localStorage.getItem('pt_agg_active'), r = localStorage.getItem('pt_agg_archive');
+    if (a === null && r === null) return true;
+    return a === '1' || r === '1';
+  } catch (e) { return true; }
+})();
 // Position filter (regular active portfolios only). null = off. An object of
 // conditions when on — extensible: today { purchaseDateFrom }, later more keys.
 // Global like aggregation (one filter for all regular active portfolios),
@@ -817,7 +836,6 @@ var activeFilter = (function() {
 })();
 var closeMode = localStorage.getItem('pt_close_mode') || 'prev';
 var currentMode = localStorage.getItem('pt_current_mode') || 'cur';
-var aggregatedModeArchive = localStorage.getItem('pt_agg_archive') === '1';
 var editingPortfolioId = null;
 var editingBondPosId = null;
 var expandedBondPosId = null;
@@ -3984,7 +4002,11 @@ function toggleSettings() {
   var o = document.getElementById('overlay');
   p.classList.toggle('open');
   o.classList.toggle('open');
-  if (p.classList.contains('open')) { renderAlertCheckSettings(); renderPushStatus(); refreshAlertSettingsFromCloud(); }
+  if (p.classList.contains('open')) {
+    renderAlertCheckSettings(); renderPushStatus(); refreshAlertSettingsFromCloud();
+    var agg = document.getElementById('aggChk');
+    if (agg) agg.checked = aggregatedMode;
+  }
 }
 function closeSettings() {
   document.getElementById('settingsPanel').classList.remove('open');
@@ -5062,19 +5084,36 @@ function setCalcHint(id, base, target, sym) {
   el.textContent = txt;
 }
 
-// Top-up action, inline in the purchase row rather than a framed button: it
-// was the only action among plain text, which is why no placement looked right.
-// Offered for sold lots too — re-entering a closed position is ordinary — but
-// not in an archive. Watchlists never reach here; their purchase row is hidden.
-function buyMoreLinkHtml(p) {
+// The lot actions of the purchase row, after BROKER: ×N, BUY, then SELL — or
+// ⊟ REALIZED for sold lots. Bold text, no frames.
+//   ×N   — the lot breakdown window; ×1 for a single lot, showing just it.
+//   BUY  — a new lot of the ticker; not in a realized portfolio.
+//   SELL — for now the same window as ×N, where the broker is chosen.
+// Cross-portfolio views resolve no single lot, so they keep only ×N, read-only.
+// `group` is the aggregate's lots, or absent for a single lot.
+function lotActionsHtml(p, group) {
+  var cross = isCrossPortfolioContext();
   var pf = currentPortfolio();
-  if (!pf || pf.archive) return '';
-  // Padding taken from the SELL button in the ×N modal, where the balance
-  // between a border and small text was already worked out: tight padding makes
-  // the frame read as a badge rather than a control. The row is left to grow —
-  // pulling the button back with a negative margin clipped its top and bottom
-  // edges against the row's overflow, leaving a frame open at both ends.
-  return '<span onclick="buyMoreOf(' + p.id + ')" style="white-space:nowrap;cursor:pointer;color:var(--green);border:1px solid var(--border);padding:5px 14px;font-size:9px;letter-spacing:1px">BUY MORE</span>';
+  var sold = p.sold ? '1' : '0';
+  var t = String(p.ticker).replace(/'/g, "\\'");
+  // The aggregation key is ticker + currency, which a cross-portfolio view
+  // must state; a single lot is named by its id.
+  var args = '\'' + t + '\',' + sold
+    + (cross ? ',\'' + getPositionCurrencyCode(p) + '\'' : ',null')
+    + (group ? '' : ',' + p.id);
+  var link = 'white-space:nowrap;cursor:pointer;font-weight:bold;font-size:10px;letter-spacing:1px;padding:4px 0';
+  var html = '<span onclick="showAggDetail(' + args + ')" style="' + link + ';color:var(--bright)">&times;' + (group ? group.length : 1) + '</span>';
+  if (cross) return html;
+  if (pf && !pf.archive) {
+    html += '<span onclick="buyMoreOf(' + p.id + ')" style="' + link + ';color:var(--green)">BUY</span>';
+  }
+  if (p.sold) {
+    var arch = group ? 'showArchiveMenuAgg(\'' + t + '\', this)' : 'showArchiveMenu(' + p.id + ', this)';
+    html += '<span onclick="' + arch + '" style="' + link + ';color:var(--bright)">&#8863; REALIZED</span>';
+  } else if (p.qty > 0) {
+    html += '<span onclick="showAggDetail(' + args + ')" style="' + link + ';color:var(--bright)">SELL</span>';
+  }
+  return html;
 }
 
 // ── Ticker history ──────────────────────────────────────────────────────────
@@ -5251,10 +5290,9 @@ function buildExpandedInner(p) {
   var isWatchlistHere = !!(pfHere && pfHere.watchlist);
   var purchaseParts = '';
   if (isSecurity && !isWatchlistHere) {
+    // Dates are in the ×N window, one click away.
     purchaseParts = '<span style="white-space:nowrap"><span style="opacity:0.6">BROKER</span> <span style="color:var(--bright)">' + (getPositionBrokerDisplay(p) || '\u2014') + '</span></span>'
-      + '<span style="white-space:nowrap"><span style="opacity:0.6">BUY DATE</span> <span style="color:var(--bright)">' + (p.purchaseDate || '\u2014') + '</span></span>'
-      + (p.sold ? '<span style="white-space:nowrap"><span style="opacity:0.6">SELL DATE</span> <span style="color:var(--bright)">' + (p.sellDate || '\u2014') + '</span></span>' : '')
-      + buyMoreLinkHtml(p)
+      + lotActionsHtml(p, null)
       + calcLinkHtml(p);
   }
 
@@ -5303,12 +5341,10 @@ function buildExpandedInner(p) {
 
 function buildExpandedInnerAgg(p, group) {
   var first = group[0];
-  // For aggregations: broker and buy date may span multiple values across
-  // positions. If all share one value, show it (bright). If several, show a
-  // count like "2 brokers" / "2 dates" in dim — clearly a meta-description,
-  // not a real value. A missing date counts as its own value, so a mix of
-  // dated and undated lots reads as ambiguous instead of borrowing one date.
-  // First two rows (BROKER+DATE+ISIN + CAT/REG/SEC) only for real securities —
+  // For aggregations the broker may span several values across positions.
+  // If all share one, show it (bright); if several, a count like "2 brokers"
+  // in dim — clearly a meta-description, not a real value. Dates are left to
+  // the ×N window. First two rows (BROKER+DATE+ISIN + CAT/REG/SEC) only for real securities —
   // same rule as buildExpandedInner. All positions in the agg share the
   // same ticker so any one of them determines the security kind.
   var isSecurity = isRealSecurity(p) || p.sold;
@@ -5320,21 +5356,6 @@ function buildExpandedInnerAgg(p, group) {
   var brokerValueHtml = brokerKeys.length === 1
     ? '<span style="color:var(--bright)">' + brokerKeys[0] + '</span>'
     : '<span style="color:var(--dim)">' + brokerKeys.length + ' brokers</span>';
-  var dateSet = {};
-  group.forEach(function(g) {
-    dateSet[g.purchaseDate || '—'] = true;
-  });
-  var dateKeys = Object.keys(dateSet);
-  // A sold aggregation holds only sold lots, so its sale dates read the same way.
-  var sellDateSet = {};
-  if (p.sold) group.forEach(function(g) { sellDateSet[g.sellDate || '—'] = true; });
-  var sellDateKeys = Object.keys(sellDateSet);
-  var sellDateValueHtml = sellDateKeys.length === 1
-    ? '<span style="color:var(--bright)">' + sellDateKeys[0] + '</span>'
-    : '<span style="color:var(--dim)">' + sellDateKeys.length + ' dates</span>';
-  var dateValueHtml = dateKeys.length === 1
-    ? '<span style="color:var(--bright)">' + dateKeys[0] + '</span>'
-    : '<span style="color:var(--dim)">' + dateKeys.length + ' dates</span>';
   var isinRaw = getTickerIsin(p.ticker);
   var isinDisplay = isKnownIsin(isinRaw) ? isinRaw : '—';
   // Same split as a single position: how it was bought, then what it is.
@@ -5351,9 +5372,7 @@ function buildExpandedInnerAgg(p, group) {
   var aggPurchaseParts = '';
   if (isSecurity && !aggIsWatchlist) {
     aggPurchaseParts = '<span style="white-space:nowrap"><span style="opacity:0.6">BROKER</span> ' + brokerValueHtml + '</span>'
-      + '<span style="white-space:nowrap"><span style="opacity:0.6">BUY DATE</span> ' + dateValueHtml + '</span>'
-      + (p.sold ? '<span style="white-space:nowrap"><span style="opacity:0.6">SELL DATE</span> ' + sellDateValueHtml + '</span>' : '')
-      + buyMoreLinkHtml(p)
+      + lotActionsHtml(p, group)
       + calcLinkHtml(p);
   }
   var html = '';
@@ -6892,16 +6911,15 @@ var _aggOverlayState = null;
 var _aggReturn = null;
 
 function editLotFromAggDetail(id) {
-  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur };
+  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur, lot: _aggDetailLot };
   closeAggDetailModal();
   // The form is a row in the table, but under aggregation individual lots have
   // no row of their own — only the group's representative does. Editing one
   // would silently do nothing, which reads as "the modal just closed". So drop
   // out of aggregation for the duration, and restore it when the form closes.
   if (isAggregated()) {
-    _aggWasOn = currentPortfolio().archive ? 'archive' : 'active';
-    if (_aggWasOn === 'archive') aggregatedModeArchive = false;
-    else aggregatedModeActive = false;
+    _aggWasOn = true;
+    aggregatedMode = false;
   }
   startEdit(id);
   // Even un-aggregated the row can be far down the list, so bring it into view.
@@ -6911,8 +6929,7 @@ var _aggWasOn = null;
 // Puts aggregation back after the form is done with.
 function restoreAggregationIfSuspended() {
   if (!_aggWasOn) return;
-  if (_aggWasOn === 'archive') aggregatedModeArchive = true;
-  else aggregatedModeActive = true;
+  aggregatedMode = true;
   _aggWasOn = null;
 }
 
@@ -6925,7 +6942,7 @@ function scrollEditFormIntoView(id) {
   }, 0);
 }
 function deleteLotFromAggDetail(id) {
-  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur };
+  _aggReturn = { ticker: _aggDetailTicker, sold: _aggDetailSold, cur: _aggDetailCur, lot: _aggDetailLot };
   closeAggDetailModal();
   removePosition(id);
   // removePosition returns straight away if the user declines, so the pending
@@ -6940,25 +6957,29 @@ function reopenAggDetailIfPending() {
   restoreAggregationIfSuspended();
   if (!r) return;
   render();
-  showAggDetail(r.ticker, r.sold, r.cur);
+  showAggDetail(r.ticker, r.sold, r.cur, r.lot);
 }
 // Any other navigation drops the pending return, so the modal can't resurface
 // somewhere it doesn't belong.
 function clearAggReturn() { _aggReturn = null; restoreAggregationIfSuspended(); }
 
-var _aggDetailTicker = null, _aggDetailSold = null, _aggDetailCur = null;
+var _aggDetailTicker = null, _aggDetailSold = null, _aggDetailCur = null, _aggDetailLot = null;
 
-function showAggDetail(ticker, soldFlag, curCode) {
+// `lotId` narrows the window to that one lot — the ×1 of a single row.
+function showAggDetail(ticker, soldFlag, curCode, lotId) {
   var isSold = soldFlag === 1 || soldFlag === '1' || soldFlag === true;
   // Kept so an edit launched from here knows which modal to reopen.
-  _aggDetailTicker = ticker; _aggDetailSold = soldFlag; _aggDetailCur = curCode;
-  var aggIsAll = isAllPositions();
+  _aggDetailTicker = ticker; _aggDetailSold = soldFlag; _aggDetailCur = curCode; _aggDetailLot = lotId || null;
+  var aggIsRealizedAll = isRealizedAllPositions();
+  var aggIsAll = isAllPositions() || aggIsRealizedAll;
   // Collect the visible (filtered) positions matching this aggregation, so the
   // detail list matches the ×N count and what move/delete act on. In All
-  // Positions the source is the cross-portfolio union, not one portfolio.
-  var aggSource = aggIsAll ? getMainContextPositions() : positions;
+  // Positions — live or realized — the source is the cross-portfolio union,
+  // as the P&L table builds it, not one portfolio.
+  var aggSource = aggIsRealizedAll ? getRealizedAllPositions() : aggIsAll ? getMainContextPositions() : positions;
   var allPositions = applyFilter(aggSource).filter(function(p) {
     if (p.ticker !== ticker) return false;
+    if (lotId && p.id !== lotId) return false;
     // curCode scopes to ticker+currency (the aggregation key) when provided.
     if (curCode && getPositionCurrencyCode(p) !== curCode) return false;
     return isSold ? !!p.sold : (!p.sold && p.qty > 0);
@@ -7115,13 +7136,13 @@ function showAggDetail(ticker, soldFlag, curCode) {
   // For active: hidden sell form (revealed by per-broker SELL click).
   // Styled to match the single-position sell modal: title, two stacked
   // labelled inputs, SELL + CANCEL on one row.
-  // For sold: MOVE TO REALIZED (acts on all sold positions regardless of broker).
+  // For sold: ⊟ REALIZED (acts on all sold positions regardless of broker).
   var actionHtml;
   if (aggIsAll) {
     actionHtml = ''; // cross-portfolio detail is read-only (no sell/archive)
   } else if (isSold) {
     actionHtml = '<div style="margin-top:14px;padding:0 8px;display:flex;justify-content:flex-end">'
-      + '<button class="btn" onclick="showArchiveMenuAgg(\'' + ticker + '\', this)">&#8863; MOVE TO REALIZED</button>'
+      + '<button class="btn" onclick="' + (lotId ? 'showArchiveMenu(' + lotId + ', this)' : 'showArchiveMenuAgg(\'' + ticker + '\', this)') + '">&#8863; REALIZED</button>'
       + '</div>';
   } else {
     actionHtml = '<div id="aggSellForm" style="display:none;margin-top:16px;margin-left:auto;max-width:300px;padding:14px 16px 10px;border:1px solid var(--border);background:var(--bg)">'
@@ -9893,15 +9914,10 @@ function updateFilterBtn() {
 
 
 
-function toggleAggregated() {
+function setAggregated(on) {
   expandedId = null;
-  if (currentPortfolio().archive) {
-    aggregatedModeArchive = !aggregatedModeArchive;
-    localStorage.setItem('pt_agg_archive', aggregatedModeArchive ? '1' : '0');
-  } else {
-    aggregatedModeActive = !aggregatedModeActive;
-    localStorage.setItem('pt_agg_active', aggregatedModeActive ? '1' : '0');
-  }
+  aggregatedMode = !!on;
+  try { localStorage.setItem('pt_agg', aggregatedMode ? '1' : '0'); } catch (e) {}
   render();
 }
 
@@ -10365,14 +10381,12 @@ function render() {
       ? '<input class="edit-input" id="editCurrent" type="number" value="' + (pcur !== null && pcur !== undefined ? pcur : '') + '" placeholder="&mdash;">'
       : curCell;
 
-    var sellAction, moveBtn, editBtn, deleteBtn;
+    // Selling and the lot breakdown (×N) live in the expanded row; the table
+    // keeps move, edit and delete.
+    var moveBtn, editBtn, deleteBtn;
     if (mainIsAll) {
       // Cross-portfolio view: no per-lot actions (they resolve by id within one
-      // portfolio's positions). ×N opens a read-only breakdown, scoped to this
-      // row's ticker+currency.
-      sellAction = isAgg
-        ? '<button class="btn-icon" onclick="showAggDetail(\'' + p.ticker + '\',' + (p.sold ? '1' : '0') + ',\'' + getPositionCurrencyCode(p) + '\')" style="font-size:12px;letter-spacing:1px;color:var(--bright);padding:0 4px;cursor:pointer;background:none;border:none;font-family:var(--font)">&times;' + aggCount + '</button>'
-        : '';
+      // portfolio's positions).
       moveBtn = ''; editBtn = '';
       // Inside a set, the last column removes the ticker from the selection.
       // It sits where a portfolio's delete would, but nothing is deleted here —
@@ -10381,18 +10395,14 @@ function render() {
         ? '<button class="btn-icon" onclick="removeTickerFromOpenSet(\'' + p.ticker + '\')" title="Remove from set" style="color:var(--dim)">&#10005;</button>'
         : '';
     } else if (isEdit) {
-      sellAction = '<button class="btn-icon" style="color:var(--green)" onclick="saveEdit(' + p.id + ')">&#10003;</button>'
-        + '<button class="btn-icon" onclick="cancelEdit()">&#10005;</button>';
+      // SAVE / CANCEL are in the form row below.
       moveBtn = ''; editBtn = ''; deleteBtn = '';
     } else if (isAgg) {
-      sellAction = '<button class="btn-icon" onclick="showAggDetail(\'' + p.ticker + '\',' + (p.sold ? '1' : '0') + ')" style="font-size:12px;letter-spacing:1px;color:var(--bright);padding:0 4px;cursor:pointer;background:none;border:none;font-family:var(--font)">&times;' + aggCount + '</button>';
       moveBtn   = '<button class="btn-icon" onclick="showMoveMenuAgg(\'' + p.ticker + '\',' + (p.sold ? '1' : '0') + ', this)" title="Move all to portfolio" style="font-size:17px;padding:0 4px;line-height:1">&#8680;</button>';
-      editBtn   = '';
+      // An aggregate's lots are edited one by one, in its ×N window.
+      editBtn   = '<button class="btn-icon" onclick="showAggDetail(\'' + p.ticker + '\',' + (p.sold ? '1' : '0') + ')" title="Edit lots">&#9998;</button>';
       deleteBtn = '<button class="btn-icon" onclick="removeAggPositions(\'' + p.ticker + '\',' + (p.sold ? '1' : '0') + ')" style="color:var(--red)">&#10005;</button>';
     } else {
-      sellAction = p.sold
-        ? '<button class="btn-icon" onclick="showArchiveMenu(' + p.id + ', this)" title="Move to Realized" style="font-size:14px;padding:0 4px">&#8863;</button>'
-        : (p.qty > 0 ? '<button class="btn-icon" style="font-size:9px;letter-spacing:1px;padding:0 4px;color:var(--bright)" onclick="sellPosition(' + p.id + ')">SELL</button>' : '');
       moveBtn   = '<button class="btn-icon" onclick="showMoveMenu(' + p.id + ', this)" title="Move to portfolio" style="font-size:17px;padding:0 4px;line-height:1">&#8680;</button>';
       editBtn   = '<button class="btn-icon" onclick="startEdit(' + p.id + ')">&#9998;</button>';
       deleteBtn = '<button class="btn-icon" onclick="removePosition(' + p.id + ')" style="color:var(--red)">&#10005;</button>';
@@ -10411,12 +10421,11 @@ function render() {
       + '<td class="' + cls(pnl) + '">' + (p.qty === 0 ? '<span style="color:var(--dim)">&mdash;</span>' : fSign(pnl !== null ? pnl * p.qty : null)) + '</td>'
       + '<td class="' + cls(pnlPct) + '">' + fPct(pnlPct) + '</td>'
       + marketIconCell(p)
-      + '<td style="white-space:nowrap;text-align:left">' + sellAction + '</td>'
       + '<td style="white-space:nowrap;text-align:center">' + moveBtn + '</td>'
       + '<td style="white-space:nowrap;text-align:center">' + editBtn + '</td>'
       + '<td style="white-space:nowrap;text-align:center">' + deleteBtn + '</td>'
       + '</tr>'
-      + (isEdit ? '<tr id="editRow_' + p.id + '"><td colspan="11" style="padding:6px 4px 10px;background:var(--bg2)">'
+      + (isEdit ? '<tr id="editRow_' + p.id + '"><td colspan="10" style="padding:6px 4px 10px;background:var(--bg2)">'
         + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">'
         + buildDictSelectHtml('bro', brokerDict, p.broker || null, 'BROKER', '115px')
         + '<div class="field"><label>BUY DATE</label><input type="date" id="editDate" value="' + (p.purchaseDate || '') + '" style="background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:12px;padding:6px 8px;outline:none;box-sizing:border-box;width:130px"></div>'
@@ -10428,7 +10437,7 @@ function render() {
         + '<button class="btn" style="padding:6px 16px;color:var(--dim)" onclick="cancelEdit()">CANCEL</button>'
         + '</div>'
         + '</td></tr>'
-        : (isExpanded ? '<tr><td colspan="11" style="padding:4px 8px 8px;background:var(--bg2)">' + (isAgg ? buildExpandedInnerAgg(p, aggGroup) : buildExpandedInner(p)) + '</td></tr>'
+        : (isExpanded ? '<tr><td colspan="10" style="padding:4px 8px 8px;background:var(--bg2)">' + (isAgg ? buildExpandedInnerAgg(p, aggGroup) : buildExpandedInner(p)) + '</td></tr>'
         : ''));
   });
 
@@ -12464,7 +12473,6 @@ function render() {
     + thBtn('pnl', 'P&amp;L')
     + thBtn('pnlpct', 'P&amp;L %')
     + '<th style="width:16px;padding:0"></th>' + '<th style="width:0;padding:0"></th>'
-    + '<th style="text-align:left;padding:5px 4px;border-bottom:1px solid var(--border)"><span onclick="toggleAggregated()" title="Toggle aggregation" style="cursor:pointer;font-size:14px;color:' + (isAggregated() ? 'var(--green)' : 'var(--dim)') + '">&#8801;</span></th>'
     + '<th style="text-align:center;padding:5px 4px;border-bottom:1px solid var(--border)"></th>'
     + '<th style="border-bottom:1px solid var(--border)"></th>'
     + '<th style="border-bottom:1px solid var(--border)"></th>'
