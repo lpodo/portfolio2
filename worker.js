@@ -936,11 +936,11 @@ async function getQuoteV7(ticker) {
       if (price !== null && time > pick.time) { pick = { price, time }; type = name; }
     }
     const marketState = appMarketState(v.marketState);
-    // previousClose as the chart gave it: the close before the current trading
-    // day. In the pre-market today hasn't traded yet, so that's yesterday's
-    // close — the regular price — not Yahoo's regularMarketPreviousClose,
-    // which is the one before it.
-    const previousClose = marketState === 'PRE' ? regular.price : num(v.regularMarketPreviousClose);
+    // previousClose as Yahoo gives it: the close before the regular price's
+    // session. In the pre-market that's the day before yesterday — the day's
+    // change then spans yesterday too; REG PRICE in the app measures from
+    // yesterday's close instead.
+    const previousClose = num(v.regularMarketPreviousClose);
     return {
       _cost: requests,
       ticker: v.symbol || ticker,

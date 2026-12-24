@@ -929,7 +929,7 @@ Price source: Yahoo Finance via Cloudflare Worker — free, all major exchanges,
 
 1. Yahoo's v7 quote (with cookie and crumb) gives the regular, pre-market and post-market prices with their times.
 2. The price is the latest of the three by time — the last trade; `priceType` is `regular` or `extended`.
-3. `previousClose` is the close before the current trading day: in the pre-market that's yesterday's close (the regular price).
+3. `previousClose` is Yahoo's `regularMarketPreviousClose` — the close before the regular price's session, so in the pre-market the day before yesterday's. REG PRICE measures the day's change from the regular price (yesterday's close) instead.
 4. If the quote doesn't answer, the chart is used instead: the regular price during the session, otherwise the last 1-minute candle with extended hours.
 
 The chart's candles hold nothing of the current day during the pre-market, so the 1D chart shows the previous session until the regular open.
