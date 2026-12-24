@@ -90,6 +90,60 @@ export default {
       });
     }
 
+    // Debug3: which way of asking Yahoo returns today's pre-market. The chart
+    // in several variants (with/without cookie+crumb, query1/query2, 1d/5d)
+    // and the v7 quote. Times are UTC.
+    if (url.pathname === '/api/debug3') {
+      const iso = (t) => (typeof t === 'number' && t > 0) ? new Date(t * 1000).toISOString().slice(0, 16) + 'Z' : null;
+      let auth = null;
+      try { auth = await ensureCrumb(); } catch (e) { auth = { error: String(e && e.message || e) }; }
+      const withAuth = auth && auth.cookie ? { ...yahooHeaders(), Cookie: auth.cookie } : null;
+      const crumbQ = auth && auth.crumb ? '&crumb=' + encodeURIComponent(auth.crumb) : '';
+      const T = encodeURIComponent(ticker);
+      async function chart(label, host, query, headers, addCrumb) {
+        try {
+          const r = await fetch(`https://${host}/v8/finance/chart/${T}?${query}${addCrumb ? crumbQ : ''}`,
+            { headers, signal: AbortSignal.timeout(QUOTE_TIMEOUT_MS) });
+          if (!r.ok) return { label, status: r.status };
+          const res = (await r.json())?.chart?.result?.[0];
+          const ts = res?.timestamp || [], cl = res?.indicators?.quote?.[0]?.close || [];
+          const dayStart = res?.meta?.currentTradingPeriod?.pre?.start || 0;
+          let last = null, today = 0;
+          for (let i = 0; i < ts.length; i++) {
+            if (cl[i] == null) continue;
+            last = { t: iso(ts[i]), price: cl[i] };
+            if (ts[i] >= dayStart) today++;
+          }
+          return { label, status: r.status, points: ts.length, todayCandles: today, last };
+        } catch (e) { return { label, error: String(e && e.message || e) }; }
+      }
+      const q = 'interval=1m&range=5d&includePrePost=true';
+      const out = await Promise.all([
+        chart('q1 5d plain', 'query1.finance.yahoo.com', q, yahooHeaders(), false),
+        withAuth ? chart('q1 5d cookie+crumb', 'query1.finance.yahoo.com', q, withAuth, true) : { label: 'q1 5d cookie+crumb', skipped: true },
+        chart('q2 5d plain', 'query2.finance.yahoo.com', q, yahooHeaders(), false),
+        chart('q1 1d 1m plain', 'query1.finance.yahoo.com', 'interval=1m&range=1d&includePrePost=true', yahooHeaders(), false),
+        chart('q1 1d 5m plain (history)', 'query1.finance.yahoo.com', 'interval=5m&range=1d&includePrePost=true', yahooHeaders(), false),
+        withAuth ? chart('q1 1d 5m cookie+crumb', 'query1.finance.yahoo.com', 'interval=5m&range=1d&includePrePost=true', withAuth, true) : { label: 'q1 1d 5m cookie+crumb', skipped: true },
+      ]);
+      let quote = null;
+      if (withAuth) {
+        try {
+          const r = await fetch(`https://query1.finance.yahoo.com/v7/finance/quote?symbols=${T}${crumbQ}`,
+            { headers: withAuth, signal: AbortSignal.timeout(QUOTE_TIMEOUT_MS) });
+          const v = r.ok ? (await r.json())?.quoteResponse?.result?.[0] : null;
+          quote = v ? {
+            status: r.status, marketState: v.marketState,
+            regular: [v.regularMarketPrice, iso(v.regularMarketTime)],
+            pre: [v.preMarketPrice ?? null, iso(v.preMarketTime)],
+            post: [v.postMarketPrice ?? null, iso(v.postMarketTime)],
+            regularMarketPreviousClose: v.regularMarketPreviousClose ?? null,
+          } : { status: r.status };
+        } catch (e) { quote = { error: String(e && e.message || e) }; }
+      }
+      return json({ now: iso(Math.floor(Date.now() / 1000)), ticker, auth: auth && auth.error ? auth.error : 'ok', chart: out, quote });
+    }
+
     // KV endpoints.
     //
     // A record is stored under two prefixed keys:
