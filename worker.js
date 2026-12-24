@@ -886,7 +886,80 @@ function zonedParts(date, tz) {
 function numOr(v, fallback) { return typeof v === 'number' && isFinite(v) ? v : fallback; }
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
+// Latest trade for one ticker, from Yahoo's v7 quote — the source Yahoo's own
+// app shows. The chart's candles can't serve this: in the pre-market they hold
+// nothing of the current day (checked 2026-12-24 against every variant —
+// query1/query2, with and without cookie+crumb, 1d and 5d), while the quote
+// carries the pre-market price within the minute. Falls back to the chart
+// when the quote doesn't answer.
 async function getQuote(ticker) {
+  try {
+    const q = await getQuoteV7(ticker);
+    if (q) return q;
+  } catch { /* fall through to the chart */ }
+  return getQuoteFromChart(ticker);
+}
+
+// Yahoo's states beyond these four (PREPRE before 4:00, POSTPOST after 20:00)
+// are both closed as far as the app is concerned, as the chart path had them.
+function appMarketState(s) {
+  s = String(s || '').toUpperCase();
+  return (s === 'PRE' || s === 'REGULAR' || s === 'POST') ? s : 'CLOSED';
+}
+
+async function getQuoteV7(ticker) {
+  let requests = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const fresh = attempt > 0 || !(crumbCache.crumb && crumbCache.cookie && Date.now() < crumbCache.expires);
+    const { crumb, cookie } = await ensureCrumb(attempt > 0);
+    if (fresh) requests += 2;
+    requests++;
+    const r = await fetch(
+      `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(ticker)}&crumb=${encodeURIComponent(crumb)}`,
+      { headers: { ...yahooHeaders(), Cookie: cookie }, signal: AbortSignal.timeout(QUOTE_TIMEOUT_MS) }
+    );
+    if ((r.status === 401 || r.status === 403) && attempt === 0) continue;
+    if (!r.ok) return null;
+    const v = (await r.json())?.quoteResponse?.result?.[0];
+    if (!v || typeof v.regularMarketPrice !== 'number' || !(v.regularMarketPrice > 0)) return null;
+
+    // LSE quotes in pence; the app works in pounds.
+    const k = v.currency === 'GBp' ? 0.01 : 1;
+    const num = (x) => (typeof x === 'number' && isFinite(x) && x > 0) ? x * k : null;
+    const regular = { price: num(v.regularMarketPrice), time: numOr(v.regularMarketTime, 0) };
+    // The latest of the three sessions' prices is the last trade. By time, not
+    // by marketState: in the pre-market Yahoo may still carry yesterday's
+    // post-market price, and that mustn't win over today's.
+    let pick = regular, type = 'regular';
+    for (const [p, t, name] of [[v.preMarketPrice, v.preMarketTime, 'pre'], [v.postMarketPrice, v.postMarketTime, 'post']]) {
+      const price = num(p), time = numOr(t, 0);
+      if (price !== null && time > pick.time) { pick = { price, time }; type = name; }
+    }
+    const marketState = appMarketState(v.marketState);
+    // previousClose as the chart gave it: the close before the current trading
+    // day. In the pre-market today hasn't traded yet, so that's yesterday's
+    // close — the regular price — not Yahoo's regularMarketPreviousClose,
+    // which is the one before it.
+    const previousClose = marketState === 'PRE' ? regular.price : num(v.regularMarketPreviousClose);
+    return {
+      _cost: requests,
+      ticker: v.symbol || ticker,
+      price: pick.price,
+      priceType: type === 'regular' ? 'regular' : 'extended',
+      marketState,
+      priceTimestamp: pick.time || null,
+      regularMarketPrice: regular.price,
+      previousClose,
+      currency: v.currency === 'GBp' ? 'GBP' : (v.currency || null),
+      exchangeName: v.fullExchangeName || v.exchange || null,
+      shortName: v.shortName || v.longName || null,
+      instrumentType: v.quoteType || null,
+    };
+  }
+  return null;
+}
+
+async function getQuoteFromChart(ticker) {
   // Step 1: fast request
   const r1 = await fetch(
     `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=1d`,

@@ -927,19 +927,20 @@ Price source: Yahoo Finance via Cloudflare Worker — free, all major exchanges,
 
 ### Price algorithm
 
-1. Fast request `interval=1d` → get `regularMarketPrice`, `regularMarketTime`, `currentTradingPeriod`.
-2. If `now >= regular.start && now < regular.end && regularMarketTime >= regular.start` → return `regularMarketPrice`, `priceType: "regular"` (one request).
-3. Otherwise → second request `interval=1m&range=5d&includePrePost=true` → find the last non-null candle.
-4. If `lastCandle.price ≈ regularMarketPrice` → `priceType: "regular"`.
-5. Otherwise → `priceType: "extended"`.
+1. Yahoo's v7 quote (with cookie and crumb) gives the regular, pre-market and post-market prices with their times.
+2. The price is the latest of the three by time — the last trade; `priceType` is `regular` or `extended`.
+3. `previousClose` is the close before the current trading day: in the pre-market that's yesterday's close (the regular price).
+4. If the quote doesn't answer, the chart is used instead: the regular price during the session, otherwise the last 1-minute candle with extended hours.
+
+The chart's candles hold nothing of the current day during the pre-market, so the 1D chart shows the previous session until the regular open.
 
 ### Market state detection
 
-Market state (`REGULAR` / `PRE` / `POST` / `CLOSED`) is determined from `currentTradingPeriod` windows vs `now` and returned in every response.
+Market state (`REGULAR` / `PRE` / `POST` / `CLOSED`) comes from Yahoo's `marketState`; its states before 4:00 and after 20:00 count as `CLOSED`.
 
 ### Endpoints
 
-- `/api/quote?ticker=AAPL` — price quote. Returns `price`, `priceType`, `marketState`, `regularMarketPrice`, `previousClose`, `priceTimestamp`, `currency`, `exchangeName`, `shortName`, `instrumentType`. `instrumentType` comes from Yahoo's `meta.instrumentType` (`EQUITY`, `ETF`, `INDEX`, `MUTUALFUND`, `CURRENCY`, etc.) and is used by the Fundamentals view to filter out non-equity rows. Optional `&simple=1` skips extended-hours candle logic.
+- `/api/quote?ticker=AAPL` — price quote. Returns `price`, `priceType`, `marketState`, `regularMarketPrice`, `previousClose`, `priceTimestamp`, `currency`, `exchangeName`, `shortName`, `instrumentType`. `instrumentType` comes from Yahoo's `quoteType` (`EQUITY`, `ETF`, `INDEX`, `MUTUALFUND`, `CURRENCY`, etc.) and is used by the Fundamentals view to filter out non-equity rows.
 - `/api/history?ticker=AAPL&range=1mo` — historical OHLCV for charts. Supported ranges: `1d`, `5d`, `1mo`, `3mo`, `6mo`, `1y`, `5y`. Returns `{ points: [{t, o, h, l, c, v}] }`.
 - `/api/kv` — cloud storage proxy (GET to load, PUT to save). Requires the `X-KV-Key` header with the user's storage key. Only available when the Cloudflare KV backend is configured.
 - `/api/profile?ticker=AAPL` — sector/industry/country from Yahoo `assetProfile`. Returns nulls for ETFs and when Yahoo blocks the request.
@@ -955,6 +956,7 @@ Market state (`REGULAR` / `PRE` / `POST` / `CLOSED`) is determined from `current
 - `/api/debug?ticker=AAPL` — processed result (same logic as `/api/quote`).
 - `/api/debug1?ticker=AAPL` — raw meta from the Yahoo 1d request.
 - `/api/debug2?ticker=AAPL` — last candles + pre/post windows from the 5d request.
+- `/api/debug3?ticker=AAPL` — which Yahoo source has the current day: chart variants (query1/query2, with and without cookie+crumb, 1d/5d) with today's candle count and last candle, and the v7 quote's session prices.
 
 All endpoints require the `X-API-Token: TOKEN` header. To call from curl:
 
