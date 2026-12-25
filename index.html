@@ -440,7 +440,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.6.5';
+var APP_VERSION = 'v1.6.7';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -3642,6 +3642,25 @@ function dismissCloudOverlay() {
 }
 
 
+// A cloud load that stopped: the message goes to the status line and replaces
+// "Loading from cloud..." on the overlay, which would otherwise stay up for good.
+function cloudLoadFailed(msg, callback) {
+  updateJbStatus(msg, 'var(--red)');
+  showCloudOverlay(msg + ' · tap to dismiss', 'var(--red)');
+  setCloudSyncStatus(false);
+  callback(false);
+}
+
+// Decrypts, parses and applies an encrypted cloud payload. A failure in the
+// applying step is reported as such, not as a wrong key.
+function applyEncryptedCloud(encrypted, encKey, process, callback) {
+  decryptData(encrypted, encKey).then(function(plain) {
+    var parsed;
+    try { parsed = JSON.parse(plain); } catch (e) { cloudLoadFailed('✗ Cloud data unreadable', callback); return; }
+    try { process(parsed); } catch (e) { cloudLoadFailed('✗ Cloud load error: ' + (e && e.message || e), callback); }
+  }).catch(function() { cloudLoadFailed('✗ Wrong encryption key', callback); });
+}
+
 function cloudLoadKV(callback) {
   var baseUrl = getApiKey() ? getApiKey().replace(/\/+$/, '') : '';
   var token = getToken();
@@ -3699,10 +3718,8 @@ function cloudLoadKV(callback) {
       applyCloudAlerts(data);
       if (data && data.encrypted) {
         var encKey = getEncKey();
-        if (!encKey) { updateJbStatus('✗ Encrypted — enter ENC KEY', 'var(--red)'); callback(false); return; }
-        decryptData(data.encrypted, encKey).then(function(plain) {
-          try { processKVData(JSON.parse(plain)); } catch(e) { updateJbStatus('✗ KV decrypt error', 'var(--red)'); callback(false); }
-        }).catch(function() { updateJbStatus('✗ Wrong encryption key', 'var(--red)'); callback(false); });
+        if (!encKey) { cloudLoadFailed('✗ Encrypted — enter ENC KEY', callback); return; }
+        applyEncryptedCloud(data.encrypted, encKey, processKVData, callback);
       } else { processKVData(data); }
     })
     .catch(function(e) {
@@ -3964,18 +3981,8 @@ function cloudLoad(callback) {
     applyCloudAlerts(data);
     if (data && data.encrypted) {
       var encKey = getEncKey();
-      if (!encKey) {
-        updateJbStatus('✗ Data is encrypted — enter ENC KEY', 'var(--red)');
-        callback(false);
-        return;
-      }
-      decryptData(data.encrypted, encKey).then(function(plain) {
-        try { processData(JSON.parse(plain)); }
-        catch(e) { updateJbStatus('✗ Decryption error', 'var(--red)'); callback(false); }
-      }).catch(function() {
-        updateJbStatus('✗ Wrong encryption password', 'var(--red)');
-        callback(false);
-      });
+      if (!encKey) { cloudLoadFailed('✗ Data is encrypted — enter ENC KEY', callback); return; }
+      applyEncryptedCloud(data.encrypted, encKey, processData, callback);
     } else {
       processData(data);
     }
@@ -7152,7 +7159,8 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
         + '</td>';
     return '<tr style="' + (isSold && p.id !== editing ? 'opacity:0.75' : '') + (p.id === editing ? ';background:var(--bg)' : '') + '">'
       + '<td style="' + tdStyleL + '">' + qty + '</td>'
-      + '<td style="' + tdStyle + '">' + currSym + f2(entry) + '</td>'
+      // A watch lot without an entry price shows a dash, as in the table.
+      + '<td style="' + tdStyle + '">' + (qty === 0 && !entry ? '<span class="muted">&mdash;</span>' : currSym + f2(entry)) + '</td>'
       + '<td style="' + tdStyle + '">' + currSym + f2(current) + '</td>'
       + '<td class="' + cls(pnlAbs) + '" style="' + tdStyle + '">' + (pnlAbs === null ? '&mdash;' : fSign(pnlAbs)) + '</td>'
       + '<td class="' + cls(pnlPct) + '" style="' + tdStyle + '">' + fPct(pnlPct) + '</td>'

@@ -64,6 +64,7 @@ function initPortfolios() {
   // them from positions. Idempotent and cheap — safe to run every startup;
   // this also cleans up stray null attribute keys left by older versions.
   liftAttrsFromPositions();
+  repairPositionNumbers();
   migrateSoldPositions();
   migrateMetaToTicker();
   migrateNotesToTicker();
@@ -109,6 +110,28 @@ function liftAttrsFromPositions() {
 // only fills a field that's absent, so it's safe to run every startup and after
 // every cloud load (self-healing). Runs BEFORE stripMigratedFieldsFromPositions
 // so the old `current` is converted to sellPrice before it's deleted.
+// Repair: every lot's qty and entry must be numbers. A lot without them (an
+// entry left empty when a qty=0 watch lot was added in a regular portfolio
+// was kept as NaN, which storage turns into null or drops) makes 0 × entry
+// NaN, and one NaN blanks the whole portfolio's P&L and RETURN. Anything not
+// a finite number becomes 0 — for a qty=0 lot that's what it meant. Idempotent,
+// so it runs every startup and after every cloud load, like the migrations.
+function repairPositionNumbers() {
+  var changed = false;
+  Object.keys(portfolios).forEach(function(pid) {
+    (portfolios[pid].positions || []).forEach(function(pos) {
+      ['qty', 'entry'].forEach(function(f) {
+        var v = pos[f];
+        if (typeof v === 'number' && isFinite(v)) return;
+        var n = parseFloat(v);
+        pos[f] = isFinite(n) ? n : 0;
+        changed = true;
+      });
+    });
+  });
+  if (changed) savePortfolios();
+}
+
 function migrateSoldPositions() {
   var changed = false;
   Object.keys(portfolios).forEach(function(pid) {
