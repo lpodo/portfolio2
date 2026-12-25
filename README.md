@@ -141,7 +141,7 @@ Portfolios in the **REALIZED** tab hold closed positions and show their actual r
 - Editing the ticker in the Add form clears any typed ISIN — a different ticker implies a different ISIN.
 - Edit (✎) and delete (✕). ✎ opens the lot's ×1 window with its edit form already open (see [Aggregation detail modal](#aggregation-detail-modal)); a watchlist entry is edited the same way. The form covers the lot only — qty, prices, purchase date, sell date (for a sold lot), broker. Everything describing the security itself is edited from the [expanded row](#expanded-row) instead.
 
-**qty=0** is allowed — used for watchlist candidates. P&L $ shows `—`, P&L % is calculated if entry > 0. Entry=0 is allowed only when qty=0 (pure price tracking). Excluded from WEIGHTS and Analytics totals.
+**qty=0** is allowed — used for watchlist candidates. P&L $ shows `—`, P&L % is calculated if entry > 0. Entry=0 is allowed only when qty=0 (pure price tracking). Excluded from WEIGHTS and Analytics totals. The **WL** box at the end of the QTY / ENTRY / CURRENT row in the Add form of a regular portfolio sets qty to 0 and locks it; an empty entry is stored as 0.
 
 ### Position Clipboard (Cut & Paste)
 
@@ -932,7 +932,7 @@ Price source: Yahoo Finance via Cloudflare Worker — free, all major exchanges,
 3. `previousClose` is Yahoo's `regularMarketPreviousClose` — the close before the regular price's session, so in the pre-market the day before yesterday's. REG PRICE measures the day's change from the regular price (yesterday's close) instead.
 4. If the quote doesn't answer, the chart is used instead: the regular price during the session, otherwise the last 1-minute candle with extended hours.
 
-The chart's candles hold nothing of the current day during the pre-market, so the 1D chart shows the previous session until the regular open.
+The 1D chart is drawn from Yahoo's candles, which at times (seen 2026-12-24) carry nothing of the current day until the regular open; the chart then shows the previous session until the open. `/api/debug3` shows whether they do.
 
 ### Market state detection
 

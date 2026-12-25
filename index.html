@@ -72,7 +72,7 @@
             style="flex:1;min-width:0"
             oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9.\-^=]/g,'');var i=document.getElementById('fIsin');if(i)i.value=''"
             onblur="tryAutofillIsinInAddForm()"
-            onkeydown="if(event.key==='Enter'){tryAutofillIsinInAddForm();document.getElementById('fQty').focus()}">
+            onkeydown="if(event.key==='Enter'){tryAutofillIsinInAddForm();var q=document.getElementById('fQty');(q.disabled?document.getElementById('fEntry'):q).focus()}">
           <button class="btn-icon" onclick="pastePosition()" id="pasteBtn" title="Paste" style="font-size:16px;padding:4px 6px;color:var(--dim);flex:none">&#10697;</button>
           <button class="btn-icon" onclick="clearAddForm()" title="Clear" style="font-size:14px;padding:4px 6px;color:var(--dim);flex:none">&#10005;</button>
         </div>
@@ -90,6 +90,12 @@
       <div class="field">
         <label id="fCurrentLabel">CURRENT (opt.)</label>
         <input type="number" id="fCurrent" placeholder="&#8212;" min="0" step="any" style="width:86px" onkeydown="if(event.key==='Enter')addPosition()">
+      </div>
+      <div class="field" id="fWatchField">
+        <label for="fWatch" style="cursor:pointer">WL</label>
+        <div id="fWatchBox" style="display:flex;align-items:center;justify-content:center;height:31px">
+          <input type="checkbox" id="fWatch" onchange="setAddWatch(this.checked)" style="cursor:pointer;margin:0">
+        </div>
       </div>
     </div>
     <div id="addRowMeta" class="form-row" style="flex-wrap:wrap;margin-top:8px">
@@ -434,7 +440,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.6.2';
+var APP_VERSION = 'v1.6.5';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -693,6 +699,24 @@ function updateAddForm() {
   if (metaRow) metaRow.style.display = wl ? 'none' : '';
   var curInput = document.getElementById('fCurrent');
   if (curInput) curInput.placeholder = arch ? '165.00' : '—';
+  // WL: a watch lot in a regular portfolio. A watchlist is all watch lots and
+  // a realized portfolio has none, so neither shows it.
+  var watchField = document.getElementById('fWatchField');
+  if (watchField) watchField.style.display = (wl || arch) ? 'none' : '';
+  if (wl || arch) setAddWatch(false);
+}
+
+// The Add form's WL box: a watch lot has qty 0, so QTY is set to it and locked.
+// Cleared with the rest of the form.
+function setAddWatch(on) {
+  var box = document.getElementById('fWatch');
+  var q = document.getElementById('fQty');
+  if (box) box.checked = !!on;
+  if (!q) return;
+  if (on) q.value = '0';
+  else if (q.disabled) q.value = '';
+  q.disabled = !!on;
+  q.style.opacity = on ? '0.5' : '';
 }
 
 // ── Price staleness ─────────────────────────────────────────────────────────
@@ -3401,6 +3425,7 @@ function restoreData(event) {
       if (typeof data.defaultBroker !== 'undefined') { _defaultBroker = data.defaultBroker || null; }
       migrateLegacyTickerAlertsFromCloud(data);
       liftAttrsFromPositions();
+      repairPositionNumbers();
       migrateSoldPositions();
       migrateMetaToTicker();
       migrateNotesToTicker();
@@ -3650,6 +3675,7 @@ function cloudLoadKV(callback) {
           if (typeof data.defaultBroker !== 'undefined') { _defaultBroker = data.defaultBroker || null; }
           migrateLegacyTickerAlertsFromCloud(data);
           liftAttrsFromPositions();
+          repairPositionNumbers();
           migrateSoldPositions();
           migrateMetaToTicker();
           migrateNotesToTicker();
@@ -3903,6 +3929,7 @@ function cloudLoad(callback) {
         if (typeof data.defaultBroker !== 'undefined') { _defaultBroker = data.defaultBroker || null; }
         migrateLegacyTickerAlertsFromCloud(data);
         liftAttrsFromPositions();
+        repairPositionNumbers();
         migrateSoldPositions();
         migrateMetaToTicker();
         migrateNotesToTicker();
@@ -4144,6 +4171,8 @@ function addPosition() {
     }
   }
   if (isWatchlist()) { qty = 0; entry = 0; current = null; }
+  // An empty entry on a qty=0 lot is 0, not NaN — NaN would blank the totals.
+  if (isNaN(entry)) entry = 0;
   // Trade fields only apply to an actual trade: a qty=0 (observe-only) lot has
   // no broker, and with no entry price it has no purchase date either. Applied
   // after the watchlist normalization above, so hidden inputs can't leak their
@@ -4188,6 +4217,7 @@ function addPosition() {
       positions.push(pos);
       save();
       ['fTicker','fQty','fEntry','fCurrent','fIsin'].forEach(function(id) { document.getElementById(id).value = ''; });
+      setAddWatch(false);
       document.getElementById('fDate').value = todayLocalISO();
       document.getElementById('fSellDate').value = todayLocalISO();
       renderAddBrokerSlot(); // refresh dropdown + reset to current default
@@ -4323,6 +4353,7 @@ function applyIsinInput(ticker, inputEl) {
 }
 
 function clearAddForm() {
+  setAddWatch(false);
   ['fTicker','fQty','fEntry','fCurrent','fIsin'].forEach(function(id) {
     var el = document.getElementById(id);
     if (el) el.value = '';
@@ -4338,6 +4369,7 @@ function pastePosition() {
   if (!positionClipboard) return;
   var c = positionClipboard;
   document.getElementById('fTicker').value = c.ticker || '';
+  setAddWatch(false);
   document.getElementById('fQty').value = c.qty != null ? c.qty : '';
   document.getElementById('fEntry').value = c.entry != null ? c.entry : '';
   document.getElementById('fCurrent').value = c.current != null ? c.current : '';
@@ -4895,6 +4927,7 @@ function fillBuyForm(ticker, broker) {
   if (!t || !q || !e) return;
 
   t.value = ticker;
+  setAddWatch(false);
   q.value = '';
   // The market price now is the natural starting point for a purchase today:
   // not the original entry, and not a sold lot's sale price. A ticker held only
