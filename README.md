@@ -510,7 +510,7 @@ For ISIN, overwriting or clearing an existing value triggers a confirmation dial
 
 #### Dictionaries
 
-Every dictionary — categories, regions, sectors, groups, brokers, cash categories — opens in the same window from any field that uses it, for choosing and managing alike: tapping a value picks it and closes the window, the current one is green, and the first row clears the field. No separate Settings panel: a dictionary is edited where its values are chosen.
+Every dictionary — categories, regions, sectors, groups, brokers, cash categories — opens in the same window from any field that uses it, for choosing and managing alike: tapping a value picks it and closes the window, the current one is green, and the first row, **— none —**, clears the field. No separate Settings panel: a dictionary is edited where its values are chosen.
 
 The window lists each value with a count of how many tickers (or positions, or cash entries) currently use it, and a field to add a new one (it isn't picked automatically). Deleting a value that's in use asks for confirmation naming the count, then clears it from everything holding it. In the brokers dictionary ● marks the default broker; tap another broker's ● to change it.
 
@@ -518,7 +518,7 @@ Dictionaries are included in cloud sync and backup/restore. Grouping in Analytic
 
 ### Flags
 
-A ticker can carry one **attention flag** — a small icon shown before its symbol in every view it appears in. FLAG in the expanded row opens the flags window: tap `none` or a flag to set it; flags are created, renamed and deleted there too. Flags are user-defined (name plus icon), so what they mean is up to you: something to review, a candidate to buy, a position to trim. Like notes and alerts the flag belongs to the ticker, so it shows wherever that ticker is held. Deleting a flag definition clears it from every ticker carrying it.
+A ticker can carry one **attention flag** — a small icon shown before its symbol in every view it appears in. FLAG in the expanded row opens the flags window: tap a flag to set it, **— none —** to remove it; flags are created, renamed and deleted there too. Flags are user-defined (name plus icon), so what they mean is up to you: something to review, a candidate to buy, a position to trim. Like notes and alerts the flag belongs to the ticker, so it shows wherever that ticker is held. Deleting a flag definition clears it from every ticker carrying it.
 
 ### Note field
 
@@ -858,7 +858,7 @@ The old symbol is kept in the new ticker's data (`formerly`). Regular and realiz
 
 ## Worker Request
 
-**Settings → DEBUG → WORKER REQUEST** opens a panel at the top of the screen that sends a raw GET to your worker with the token and KV key the app already uses, and shows the status, the time and the response, JSON indented. **COPY** copies the status line and the response.
+**Settings → DEBUG → WORKER REQUEST** opens a full-screen panel that sends a raw GET to your worker with the token and KV key the app already uses, and shows the status, the time and the response, JSON indented. **COPY** copies the status line and the response.
 
 Pick an endpoint; a ticker field appears for those that take one, RANGE for `/api/history`, MODULES for `/api/quotesummary`. Only read-only endpoints are listed — quote, the debug ones, history, quotesummary, hours, profile, snapshots and their preview, alerts, kv/meta, push/key; nothing that writes, and not `/api/kv` itself. The list is `WORKER_ENDPOINTS` in `index.html`.
 

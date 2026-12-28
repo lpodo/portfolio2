@@ -91,6 +91,11 @@
     font-family: var(--font); font-size: 13px; padding: 7px 8px; outline: none;
     -webkit-appearance: none; appearance: none;
   }
+  /* An empty checkbox: just its frame. The browser's dark one is filled grey. */
+  input[type=checkbox]:not(:checked) {
+    appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none;
+    width: 13px; height: 13px; border: 1px solid var(--dim); border-radius: 2.5px; background: var(--bg);
+  }
   input:focus { border-color: var(--dim); }
   .edit-input { background: var(--bg); border: 1px solid var(--border); color: var(--bright); font-family: var(--font); font-size: 13px; padding: 5px 7px; width: 70px; }
 

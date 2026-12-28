@@ -416,10 +416,9 @@
   </div>
 </div>
 
-<!-- Worker request panel (Settings → DEBUG): drops from the top so the
-     response has the screen below it -->
-<div class="overlay" id="workerRequestOverlay" onclick="closeWorkerRequest()" style="z-index:160"></div>
-<div id="workerRequestPanel" style="display:none;position:fixed;top:0;left:0;right:0;background:var(--bg2);border-bottom:1px solid var(--border);padding:14px 18px 16px;z-index:170;max-height:100vh;box-sizing:border-box;flex-direction:column">
+<!-- Worker request panel (Settings → DEBUG): fills the screen, the response
+     area empty until there is one -->
+<div id="workerRequestPanel" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:var(--bg2);padding:14px 18px 16px;z-index:170;box-sizing:border-box;flex-direction:column">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
     <span style="font-size:9px;color:var(--dim);letter-spacing:3px">WORKER REQUEST</span>
     <button class="btn-icon" onclick="closeWorkerRequest()" title="Close" style="font-size:16px;color:var(--dim)">&#10005;</button>
@@ -431,12 +430,12 @@
     <input type="text" id="wrModules" value="price" placeholder="MODULES" onkeydown="if(event.key==='Enter')sendWorkerRequest()" style="flex:1 1 90px;min-width:0;font-size:11px" autocomplete="off">
     <button class="btn" onclick="sendWorkerRequest()" style="padding:5px 10px;font-size:9px;letter-spacing:1px">SEND</button>
   </div>
-  <div id="wrResult" style="display:none;margin-top:10px;min-height:0;flex-direction:column">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
+  <div style="display:flex;flex:1;margin-top:10px;min-height:0;flex-direction:column">
+    <div id="wrHead" style="display:none;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
       <span id="wrStatus" style="font-size:10px;letter-spacing:1px;color:var(--dim);overflow-wrap:anywhere"></span>
       <button class="btn" onclick="copyWorkerResponse()" id="wrCopy" style="padding:3px 8px;font-size:9px;letter-spacing:1px;flex:0 0 auto">COPY</button>
     </div>
-    <pre id="wrBody" style="margin:0;min-height:0;overflow:auto;background:var(--bg);border:1px solid var(--border);padding:8px;font-family:var(--font);font-size:10px;line-height:1.4;color:var(--bright);white-space:pre;-webkit-user-select:text;user-select:text"></pre>
+    <pre id="wrBody" style="margin:0;flex:1;min-height:0;overflow:auto;background:var(--bg);border:1px solid var(--border);padding:8px;font-family:var(--font);font-size:10px;line-height:1.4;color:var(--bright);white-space:pre;-webkit-user-select:text;user-select:text"></pre>
   </div>
 </div>
 
@@ -467,7 +466,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.6.13';
+var APP_VERSION = 'v1.6.14';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -960,6 +959,11 @@ function openDictField(field) {
     set: function(v) { setDictField(field, v); }
   });
 }
+
+// Every pick-and-manage list opens with a line above its first row, and where
+// nothing is a valid choice, that row is this one. A field left so shows a dash.
+var PICK_NONE = '&mdash; none &mdash;';
+function pickListHtml(rowsHtml) { return '<div style="border-top:1px solid var(--border)">' + rowsHtml + '</div>'; }
 
 // --- Portfolio switcher ---
 function toggleSwitcher() {
@@ -3270,12 +3274,10 @@ var _wrEndpoint = 0, _wrRange = '1mo';
 function workerEndpoint() { return WORKER_ENDPOINTS[_wrEndpoint] || WORKER_ENDPOINTS[0]; }
 
 function openWorkerRequest() {
-  document.getElementById('workerRequestOverlay').classList.add('open');
   document.getElementById('workerRequestPanel').style.display = 'flex';
   updateWorkerRequestForm();
 }
 function closeWorkerRequest() {
-  document.getElementById('workerRequestOverlay').classList.remove('open');
   document.getElementById('workerRequestPanel').style.display = 'none';
 }
 
@@ -3310,7 +3312,7 @@ function updateWorkerRequestForm() {
 }
 
 function showWorkerResponse(status, text, color) {
-  document.getElementById('wrResult').style.display = 'flex';
+  document.getElementById('wrHead').style.display = 'flex';
   var st = document.getElementById('wrStatus');
   st.textContent = status;
   st.style.color = color || 'var(--dim)';
@@ -4670,18 +4672,18 @@ function renderFlagsModal() {
       + '</div></div>';
   } else {
     var cur = getTickerFlag(_flagPickTicker) || '';
-    html += [{ id: '', name: 'none', icon: '' }].concat(defs).map(function(f) {
+    html += pickListHtml([{ id: '', name: PICK_NONE }].concat(defs).map(function(f) {
       var used = f.id ? flagUsageCount(f.id) : 0;
       return '<div style="display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border)">'
         + '<div onclick="pickFlag(&apos;' + f.id + '&apos;)" style="flex:1;min-width:0;cursor:pointer;display:flex;align-items:center;gap:8px;padding:10px 0;font-size:12px;letter-spacing:1px;color:' + (f.id === cur ? 'var(--green)' : f.id ? 'var(--bright)' : 'var(--dim)') + '">'
-        + '<span style="font-size:14px;width:20px">' + (f.icon || '') + '</span><span>' + f.name
+        + (f.id ? '<span style="font-size:14px;width:20px">' + (f.icon || '') + '</span>' : '') + '<span>' + f.name
         + (f.id ? ' <span style="color:var(--dim);font-size:10px">' + used + (used === 1 ? ' ticker' : ' tickers') + '</span>' : '') + '</span></div>'
         + (f.id
             ? '<button class="btn-icon" onclick="openFlagsModal(&apos;' + f.id + '&apos;)" style="font-size:13px;padding:4px 7px">&#9998;</button>'
               + '<button class="btn-icon" onclick="confirmDeleteFlag(&apos;' + f.id + '&apos;)" style="font-size:13px;padding:4px 7px;color:var(--red)">&#10005;</button>'
             : '')
         + '</div>';
-    }).join('');
+    }).join(''));
     html += '<div style="margin-top:12px"><button onclick="openFlagsModal(&apos;_new&apos;)" class="btn" style="padding:5px 14px;font-size:10px;letter-spacing:2px">+ NEW FLAG</button></div>';
   }
   body.innerHTML = html;
@@ -4727,7 +4729,7 @@ function tickerFlagRowHtml(ticker) {
   return '<div style="margin-top:6px;line-height:1.4;font-size:10px;color:var(--dim);letter-spacing:1px;display:flex;align-items:center;gap:6px">'
     + '<span style="opacity:0.6">FLAG</span>'
     + '<div onclick="openFlagPicker(&apos;' + ticker + '&apos;)" style="cursor:pointer;color:var(--bright);font-size:10px;letter-spacing:2px;padding:2px 0;display:flex;align-items:center;gap:6px;user-select:none">'
-    + '<span>' + (curDef ? curDef.name : 'none') + '</span><span style="font-size:8px;color:var(--dim)">&#9660;</span>'
+    + '<span>' + (curDef ? curDef.name : '&mdash;') + '</span><span style="font-size:8px;color:var(--dim)">&#9660;</span>'
     + '</div>'
     + '</div>';
 }
@@ -4779,21 +4781,18 @@ function dictKeyForField(field) {
 
 // One window to choose a value and to manage the dictionary it comes from.
 // `pick` is where the value goes: get() returns the current one, set(v) takes
-// the choice ('' for none). `forWhat` names it in the heading, `emptyLabel` is
-// the first row.
+// the choice ('' for none). `forWhat` names it in the heading.
 var _dictPick = null;
 // Set when values were cleared or the default changed under the views behind.
 // Only then does closing redraw them: a redraw drops what's typed in a form.
 var _dictDirty = false;
 var _dictRows = [];
-var _dictEmptyLabel = '';
-function openDictWindow(field, pick, forWhat, emptyLabel) {
+function openDictWindow(field, pick, forWhat) {
   var meta = DICT_META[field];
   if (!meta) return;
   window._dictManageField = field;
   _dictPick = pick;
   _dictDirty = false;
-  _dictEmptyLabel = emptyLabel || '&mdash; not set &mdash;';
   var existing = document.getElementById('dictManageModal');
   if (existing) existing.remove();
   var overlay = document.createElement('div');
@@ -4854,9 +4853,9 @@ function renderDictManageModal() {
   var cur = (_dictPick && _dictPick.get()) || '';
   // A value in use but missing from the dictionary still gets its row.
   _dictRows = [''].concat(cur && dict.indexOf(cur) === -1 ? [cur] : [], dict);
-  var html = _dictRows.map(function(v, i) {
+  var html = pickListHtml(_dictRows.map(function(v, i) {
     var name = '<div onclick="pickDictRow(' + i + ')" style="flex:1;min-width:0;cursor:pointer;padding:11px 0;font-size:12px;color:' + (v === cur ? 'var(--green)' : v ? 'var(--bright)' : 'var(--dim)') + '">';
-    if (!v) return '<div style="display:flex;border-bottom:1px solid var(--border)">' + name + _dictEmptyLabel + '</div></div>';
+    if (!v) return '<div style="display:flex;border-bottom:1px solid var(--border)">' + name + PICK_NONE + '</div></div>';
     var used = dictUsageCount(field, v);
     var noun = kind === 'ticker' ? ' ticker' : ' use';
     var isDefault = kind === 'broker' && getDefaultBroker() === v;
@@ -4872,7 +4871,7 @@ function renderDictManageModal() {
           : '')
       + '<button class="btn-icon" onclick="confirmDeleteDictValue(' + arg + ')" style="font-size:13px;padding:4px 7px;color:var(--red)">&#10005;</button>'
       + '</div>';
-  }).join('');
+  }).join(''));
   html += '<div style="display:flex;gap:6px;margin-top:12px">'
     + '<input type="text" id="dictNewValue" placeholder="new value" autocomplete="off" onkeydown="if(event.key===&apos;Enter&apos;)addDictValue()" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:11px;padding:5px 7px;outline:none">'
     + '<button onclick="addDictValue()" class="btn btn-green" style="padding:5px 12px;font-size:11px">ADD</button>'
@@ -7625,22 +7624,24 @@ function renderPositionSetsModal() {
   var picked = setsPickCurrent();
   function pickNameHtml(id, name, note) {
     return '<div style="flex:1;min-width:0;padding:11px 0;font-size:12px' + (editing ? ';opacity:0.5' : ';cursor:pointer') + '" onclick="pickSet(&apos;' + id + '&apos;)">'
-      + '<span style="color:' + (id === picked ? 'var(--green)' : 'var(--bright)') + ';letter-spacing:1px">' + name + '</span>'
+      + '<span style="color:' + (id === picked ? 'var(--green)' : id ? 'var(--bright)' : 'var(--dim)') + ';letter-spacing:1px">' + name + '</span>'
       + (note ? ' <span style="color:var(--dim);font-size:10px">' + note + '</span>' : '') + '</div>';
   }
-  // The caller's own option, a section of its own above the sets: for the chart
-  // the whole portfolio as one line (a watchlist and ALL POSITIONS have none),
-  // for the filter any.
   function sectionHead(t) { return '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:12px">' + t + '</div>'; }
-  function ownOptionSection(head, nameHtml) {
-    return sectionHead(head) + '<div style="padding:0 12px;border-bottom:1px solid var(--border);margin-bottom:18px">' + nameHtml + '</div>';
+  function plainRow(id, name, note) {
+    return '<div style="padding:0 12px;border-bottom:1px solid var(--border)">' + pickNameHtml(id, name, note) + '</div>';
   }
-  // Owned ones only: watch lots aren't part of the portfolio's line.
-  var ownedCount = activeTickerCount(currentPortfolio() || {});
-  var ownOptionHtml = window._setsPickFor === 'chart' && chartHasPortfolioLine()
-      ? ownOptionSection('WHOLE PORTFOLIO', pickNameHtml('portfolio', 'PORTFOLIO', ownedCount + (ownedCount === 1 ? ' ticker' : ' tickers')))
-    : window._setsPickFor === 'filter' ? ownOptionSection('NO SET', pickNameHtml('', '&mdash; any &mdash;', ''))
-    : '';
+  // The chart's own option, a section above the sets: the whole portfolio as
+  // one line (a watchlist and ALL POSITIONS have none). Owned tickers only:
+  // watch lots aren't part of that line.
+  var portfolioHtml = '';
+  if (window._setsPickFor === 'chart' && chartHasPortfolioLine()) {
+    var ownedCount = activeTickerCount(currentPortfolio() || {});
+    portfolioHtml = sectionHead('WHOLE PORTFOLIO')
+      + '<div style="margin-bottom:18px">' + pickListHtml(plainRow('portfolio', 'PORTFOLIO', ownedCount + (ownedCount === 1 ? ' ticker' : ' tickers'))) + '</div>';
+  }
+  // The filter can do without a set.
+  var noneRowHtml = window._setsPickFor === 'filter' ? plainRow('', PICK_NONE, '') : '';
 
   var setsListHtml = sets.length === 0 && editing !== '_new'
     ? '<div style="font-size:11px;color:var(--dim);padding:14px 0;text-align:center">No sets yet</div>'
@@ -7680,9 +7681,9 @@ function renderPositionSetsModal() {
 
   modal.innerHTML = '<div style="background:var(--bg2);border:1px solid var(--border);padding:18px 18px 16px;min-width:280px;max-width:480px;width:100%;position:relative">'
     + '<button class="btn-icon" onclick="closePositionSetsModal()" style="position:absolute;top:10px;right:10px;font-size:16px">&#10005;</button>'
-    + ownOptionHtml
+    + portfolioHtml
     + sectionHead('POSITION SETS')
-    + setsListHtml
+    + pickListHtml(noneRowHtml + setsListHtml)
     + newRowHtml
     + '</div>';
 }
@@ -10122,18 +10123,18 @@ function filterDropdownTriggerHtml(which) {
     + '</div>';
 }
 function openFilterBrokerPicker() {
-  openDictWindow('broker', { get: function() { return window._filterBrokerVal; }, set: selectFilterBroker }, 'FILTER', '&mdash; any &mdash;');
+  openDictWindow('broker', { get: function() { return window._filterBrokerVal; }, set: selectFilterBroker }, 'FILTER');
 }
 function openFilterSetPicker() { openPositionSetsModalGlobal('filter'); }
 function filterDropdownLabel(which) {
   if (which === 'Broker') {
     return window._filterBrokerVal
       ? window._filterBrokerVal.replace(/</g, '&lt;')
-      : '<span style="color:var(--dim)">&mdash; any &mdash;</span>';
+      : '<span style="color:var(--dim)">&mdash;</span>';
   }
   var sid = window._filterSetVal;
   var set = sid ? getPositionSets(ALL_POSITIONS_CTX).find(function(s) { return s.id === sid; }) : null;
-  return set ? set.name.replace(/</g, '&lt;') : '<span style="color:var(--dim)">&mdash; any &mdash;</span>';
+  return set ? set.name.replace(/</g, '&lt;') : '<span style="color:var(--dim)">&mdash;</span>';
 }
 // The app's dark dropdown menu, in place of a native <select>, whose mobile
 // popup is oversized and off-theme.
