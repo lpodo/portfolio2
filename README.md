@@ -316,7 +316,7 @@ An open set is editable in place: each row's last column carries a grey ✕ that
 Sets are also used in two other places:
 
 - The [Chart](#charts) and [Fundamentals](#fundamentals) set pickers, both per-portfolio and in ALL POSITIONS.
-- The [filter](#filters)'s **SET** condition, which narrows any filtered view to a set's tickers. In the window opened by its **MANAGE SETS…**, tapping a name picks the set for the filter.
+- The [filter](#filters)'s **SET** condition, which narrows any filtered view to a set's tickers. It opens the same sets window; there tapping a name picks the set for the filter.
 
 Stored in localStorage (`pt_all_sets`) and cloud-synced, so pinned sets and their membership follow you across devices. Deleting a set that's currently open falls back to plain ALL POSITIONS.
 
@@ -431,7 +431,7 @@ A portfolio can have any number of **position sets** — named subsets of its ow
 
 The set button in Chart and Fundamentals opens one window for choosing and managing sets. Tapping a name selects it and closes the window; the current choice is green. The currently shown set is remembered per portfolio in localStorage (`pt_chart_set_{portfolioId}` for Chart, `pt_fund_set_{portfolioId}` for Fundamentals) and persists across reloads. If a previously-selected set is deleted, the next render falls back to the default (PORTFOLIO for Chart, none for Fundamentals).
 
-**Managing sets:** each set in the window has an eye (shows its tickers), ✎ (edit name and tickers) and ✕ (delete, with confirmation); **+ NEW SET** is below the list. Creating or editing opens an inline form with a name input and a checkbox list of all tickers in the portfolio, with **ALL** / **NONE** shortcuts; while it's open, the rest of the window waits for SAVE or CANCEL. Saving stores the set in the portfolio JSON; a new set isn't selected automatically.
+**Managing sets:** each set in the window has an eye (shows its tickers), ✎ (edit name and tickers) and ✕ (delete, with confirmation); **+ NEW SET** is below the list. Creating or editing opens an inline form with a name input and a checkbox list of all tickers in the portfolio, with **ALL** / **NONE** shortcuts; while it's open, the rest of the window waits for SAVE or CANCEL. Saving stores the set in the portfolio JSON; a new set isn't selected automatically. The ✎ under the chart and under the fundamentals table opens the shown set's form directly.
 
 A set with zero tickers can be saved — it simply renders as the corresponding empty placeholder in the views.
 
@@ -504,21 +504,21 @@ Four **classification** attributes describe the security itself rather than any 
 
 These attributes are shown and edited only for real securities (`EQUITY` / `ETF`) — for indices, currencies, futures and the like the fields are hidden entirely, since they have no meaningful company-level classification.
 
-**Setting values:** each field is a dropdown in the [expanded row](#expanded-row). Pick a value; the dropdown ends with **manage…**, opening that dictionary's [management modal](#dictionaries), where new values are added. The change applies to the ticker, so every position of it sees the new value immediately.
+**Setting values:** tap a field in the [expanded row](#expanded-row) to open its [dictionary](#dictionaries), then tap a value. The change applies to the ticker, so every position of it sees the new value immediately.
 
 For ISIN, overwriting or clearing an existing value triggers a confirmation dialog. Setting an ISIN on an empty slot happens silently.
 
 #### Dictionaries
 
-Every dictionary — categories, regions, sectors, groups, brokers, cash categories — is managed from the same modal, reached by **manage…** at the bottom of that field's dropdown wherever it's used. No separate Settings panel: a dictionary is edited where its values are chosen.
+Every dictionary — categories, regions, sectors, groups, brokers, cash categories — opens in the same window from any field that uses it, for choosing and managing alike: tapping a value picks it and closes the window, the current one is green, and the first row clears the field. No separate Settings panel: a dictionary is edited where its values are chosen.
 
-The modal lists each value with a count of how many tickers (or positions, or cash entries) currently use it, and a field to add a new one. Deleting a value that's in use asks for confirmation naming the count, then clears it from everything holding it. The brokers dictionary additionally carries a ● toggle marking the default broker.
+The window lists each value with a count of how many tickers (or positions, or cash entries) currently use it, and a field to add a new one (it isn't picked automatically). Deleting a value that's in use asks for confirmation naming the count, then clears it from everything holding it. In the brokers dictionary ● marks the default broker; tap another broker's ● to change it.
 
 Dictionaries are included in cloud sync and backup/restore. Grouping in Analytics normalizes whitespace (trims and collapses multiple spaces) but preserves original casing.
 
 ### Flags
 
-A ticker can carry one **attention flag** — a small icon shown before its symbol in every view it appears in. Set it from the FLAG dropdown in the expanded row, which lists `none` plus every flag you've defined, and ends with **manage flags…** for creating, renaming and deleting them. Flags are user-defined (name plus icon), so what they mean is up to you: something to review, a candidate to buy, a position to trim. Like notes and alerts the flag belongs to the ticker, so it shows wherever that ticker is held. Deleting a flag definition clears it from every ticker carrying it.
+A ticker can carry one **attention flag** — a small icon shown before its symbol in every view it appears in. FLAG in the expanded row opens the flags window: tap `none` or a flag to set it; flags are created, renamed and deleted there too. Flags are user-defined (name plus icon), so what they mean is up to you: something to review, a candidate to buy, a position to trim. Like notes and alerts the flag belongs to the ticker, so it shows wherever that ticker is held. Deleting a flag definition clears it from every ticker carrying it.
 
 ### Note field
 
@@ -977,7 +977,7 @@ Besides the `fetch` handler, the worker has a `scheduled` handler driven by a Cl
 
 Quote fetching is bounded by Cloudflare's per-invocation subrequest limit, so the ticker list is walked with a rotating cursor and a spend budget, carrying leftovers into the next tick until the slot is fully covered. Alerts outside a given run's slice keep their previous state, so partial coverage never reads as "stopped holding" and never causes a re-notification.
 
-Notification state is diffed against the previous run: only alerts that newly started (or newly stopped) holding produce a push. Top-movers digests are computed from quotes accumulated across the slot and sent once the walk is complete, on their own coarser interval.
+Notification state is diffed against the previous run: only alerts that newly started (or newly stopped) holding produce a push. Each alert is judged once per trade: while a market is closed, a differing price for the same last trade doesn't fire or release it. Top-movers digests are computed from quotes accumulated across the slot and sent once the walk is complete, on their own coarser interval.
 
 ### Daily snapshots
 

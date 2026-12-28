@@ -652,12 +652,32 @@ async function checkOneUser(env, userKey, now) {
     }
   }
 
+  // An alert is judged once per trade. While a market is closed the last trade
+  // stays the same, but the price quoted for it needn't: Yahoo's quote gives the
+  // closing auction, the chart fallback the last candle before it, and with a
+  // threshold between the two the alert would fire and release all weekend. So
+  // a price no newer than the one already judged changes nothing.
+  const asOf = state.asOf || {};
+  const nextAsOf = {};
+  const asOfKey = (a) => a.id + a.condition + a.value;   // an edited alert is judged anew
+  const tradeTime = (t) => (quotes[t] && typeof quotes[t].priceTimestamp === 'number') ? quotes[t].priceTimestamp : null;
+  const isDue = (t, a) => {
+    const at = tradeTime(t);
+    return at === null || !(asOf[asOfKey(a)] >= at);
+  };
+  for (const t of tickers) for (const a of items[t]) {
+    if (!a || !a.id) continue;
+    const at = tradeTime(t), key = asOfKey(a);
+    const judged = (at !== null && isDue(t, a)) ? at : asOf[key];
+    if (judged) nextAsOf[key] = judged;
+  }
+
   const holding = [];
   for (const t of visited) {
     const price = prices[t];
     if (typeof price !== 'number') continue;
     for (const a of items[t]) {
-      if (!a || !a.id) continue;
+      if (!a || !a.id || !isDue(t, a)) continue;
       const hit = a.condition === '>' ? price > a.value : price < a.value;
       if (hit) holding.push({ id: a.id, ticker: t, condition: a.condition, value: a.value, price });
     }
@@ -671,7 +691,7 @@ async function checkOneUser(env, userKey, now) {
   const pricedIds = {};
   const liveIds = {};
   for (const t of tickers) for (const a of items[t] || []) if (a && a.id) liveIds[a.id] = true;
-  for (const t of visited) for (const a of items[t] || []) if (a && a.id) pricedIds[a.id] = true;
+  for (const t of visited) for (const a of items[t] || []) if (a && a.id && isDue(t, a)) pricedIds[a.id] = true;
 
   const nowHolding = {};
   for (const id of Object.keys(previously)) {
@@ -694,7 +714,7 @@ async function checkOneUser(env, userKey, now) {
     const price = prices[t];
     if (typeof price !== 'number') continue;
     for (const a of items[t] || []) {
-      if (!a || !a.id) continue;
+      if (!a || !a.id || !isDue(t, a)) continue;
       if (previously[a.id] && !holdingNow[a.id]) {
         released.push({ id: a.id, ticker: t, condition: a.condition, value: a.value, price });
       }
@@ -830,6 +850,8 @@ async function checkOneUser(env, userKey, now) {
     sendNote,
     subs: Array.isArray(payload.subscriptions) ? payload.subscriptions.length : 0,
     holding: nowHolding,
+    asOf: nextAsOf,
+    viaChart: visited.filter(t => quotes[t].viaChart),
     newlyFired,
     released,
     lastResult: holding
@@ -887,17 +909,21 @@ function numOr(v, fallback) { return typeof v === 'number' && isFinite(v) ? v : 
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
 // Latest trade for one ticker, from Yahoo's v7 quote — the source Yahoo's own
-// app shows. The chart's candles can't serve this: in the pre-market they hold
-// nothing of the current day (checked 2026-12-24 against every variant —
-// query1/query2, with and without cookie+crumb, 1d and 5d), while the quote
-// carries the pre-market price within the minute. Falls back to the chart
-// when the quote doesn't answer.
+// app shows. The chart's candles can't be relied on for this: on 2026-12-24
+// they held nothing of the current day until the regular open (every variant
+// — query1/query2, with and without cookie+crumb, 1d and 5d), then the whole
+// day appeared, pre-market included; earlier they had the pre-market as it
+// traded. The quote carries the pre-market price within the minute either way.
+// Falls back to the chart when the quote doesn't answer.
 async function getQuote(ticker) {
+  const spent = { requests: 0 };
   try {
-    const q = await getQuoteV7(ticker);
+    const q = await getQuoteV7(ticker, spent);
     if (q) return q;
   } catch { /* fall through to the chart */ }
-  return getQuoteFromChart(ticker);
+  const c = await getQuoteFromChart(ticker);
+  // The quote's failed requests count too: the alert run budgets by _cost.
+  return { ...c, _cost: numOr(c._cost, 1) + spent.requests, viaChart: true };
 }
 
 // Yahoo's states beyond these four (PREPRE before 4:00, POSTPOST after 20:00)
@@ -907,13 +933,12 @@ function appMarketState(s) {
   return (s === 'PRE' || s === 'REGULAR' || s === 'POST') ? s : 'CLOSED';
 }
 
-async function getQuoteV7(ticker) {
-  let requests = 0;
+async function getQuoteV7(ticker, spent) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const fresh = attempt > 0 || !(crumbCache.crumb && crumbCache.cookie && Date.now() < crumbCache.expires);
+    if (fresh) spent.requests += 2;
     const { crumb, cookie } = await ensureCrumb(attempt > 0);
-    if (fresh) requests += 2;
-    requests++;
+    spent.requests++;
     const r = await fetch(
       `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(ticker)}&crumb=${encodeURIComponent(crumb)}`,
       { headers: { ...yahooHeaders(), Cookie: cookie }, signal: AbortSignal.timeout(QUOTE_TIMEOUT_MS) }
@@ -942,7 +967,7 @@ async function getQuoteV7(ticker) {
     // yesterday's close instead.
     const previousClose = num(v.regularMarketPreviousClose);
     return {
-      _cost: requests,
+      _cost: spent.requests,
       ticker: v.symbol || ticker,
       price: pick.price,
       priceType: type === 'regular' ? 'regular' : 'extended',
