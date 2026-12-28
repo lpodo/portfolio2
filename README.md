@@ -309,16 +309,16 @@ A **global set** is a named group of tickers spanning every portfolio — "the A
 
 **A set is a subset of [ALL POSITIONS](#all-positions) and behaves exactly like it.** It takes the same union of positions and narrows it to the set's tickers; everything else is identical — the same views (P&L, MARKET, ALERTS, WEIGHTS, CHART, FUNDAMENTALS, CALENDAR, ANALYTICS), the same totals in USD, the same position count of unique held tickers. Nothing about a set is portfolio-like: it doesn't hold anything, it selects.
 
-**In the switcher.** The **＋** button on the ALL POSITIONS row opens set management (create, rename, edit membership, delete, pin); the ticker list there has a filter box, and anything already ticked stays ticked while hidden, so a long set can be assembled in several passes. A **pinned** set is listed directly beneath ALL POSITIONS in the same block, with its own count and its own pin / ✎ / ✕ controls — so the block reads as "the whole union, then the slices of it you use often". Both live in the STOCKS tab; the realized ALL POSITIONS has no sets.
+**In the switcher.** The **＋** button on the ALL POSITIONS row opens the sets window: tapping a name opens that set as a view, pinned or not, and the buttons pin it, show its tickers, edit or delete it. The edit form's ticker list has a filter box, and anything already ticked stays ticked while hidden, so a long set can be assembled in several passes. A **pinned** set is listed directly beneath ALL POSITIONS in the same block, with its own count and its own pin / ✎ / ✕ controls — so the block reads as "the whole union, then the slices of it you use often". Both live in the STOCKS tab; the realized ALL POSITIONS has no sets.
 
 An open set is editable in place: each row's last column carries a grey ✕ that drops that ticker from the set (the position itself is untouched, so no confirmation), and a bar under the table shows the set's name with a ✎ opening its edit form directly and an export of what's on screen.
 
 Sets are also used in two other places:
 
 - The [Chart](#charts) and [Fundamentals](#fundamentals) set pickers, both per-portfolio and in ALL POSITIONS.
-- The [filter](#filters)'s **SET** condition, which narrows any filtered view to a set's tickers.
+- The [filter](#filters)'s **SET** condition, which narrows any filtered view to a set's tickers. In the window opened by its **MANAGE SETS…**, tapping a name picks the set for the filter.
 
-Stored in localStorage (`pt_all_sets`) and cloud-synced, so pinned sets and their membership follow you across devices. Deleting or unpinning a set that's currently open falls back to plain ALL POSITIONS.
+Stored in localStorage (`pt_all_sets`) and cloud-synced, so pinned sets and their membership follow you across devices. Deleting a set that's currently open falls back to plain ALL POSITIONS.
 
 ## Price Alerts
 
@@ -392,7 +392,7 @@ Alerts are stored on the server in plaintext under a separate KV key, so the sch
 
 Available via dropdown menu → CHART for individual portfolios and Summary.
 
-**Controls:** 7 range buttons — **1D · 5D · 1M · 3M · 6M · 1Y · 5Y**. A dropdown selects what's plotted. For individual portfolios it offers **PORTFOLIO** (default) plus each defined [position set](#position-sets), with a **MANAGE SETS…** entry at the bottom. For watchlists, PORTFOLIO is hidden — only sets are available. For the Summary chart, the dropdown selects **TOTAL** or **BY PORTFOLIO**.
+**Controls:** 7 range buttons — **1D · 5D · 1M · 3M · 6M · 1Y · 5Y**. The button next to them shows what's plotted and opens the [position sets](#position-sets) window to change it: **PORTFOLIO** (default) or a set. Watchlists and ALL POSITIONS have sets only. For the Summary chart, the dropdown selects **TOTAL** or **BY PORTFOLIO**.
 
 **Range notes:** 1D is blocked in PORTFOLIO mode and in the Summary chart (with an explanatory message) — it only works when a set is selected.
 
@@ -429,9 +429,9 @@ Ranges **1M · 3M · 6M · 1Y · MAX**; mode and range are remembered (STOCKS an
 
 A portfolio can have any number of **position sets** — named subsets of its own tickers, used by that portfolio's Chart and Fundamentals views. (Sets that span portfolios and can be pinned to the switcher are [global sets](#global-sets); these are the portfolio-local counterpart.) Each set has a name (uppercase, free text) and a list of tickers picked from the portfolio. Sets are stored as part of the portfolio JSON (`positionSets`) and synced to the cloud alongside everything else; tickers are tracked by symbol, so re-adding a deleted position keeps it in any set it belonged to.
 
-The picker dropdown in Chart and Fundamentals views lists all sets defined for the current portfolio. The currently shown set is remembered per portfolio in localStorage (`pt_chart_set_{portfolioId}` for Chart, `pt_fund_set_{portfolioId}` for Fundamentals) and persists across reloads. If a previously-selected set is deleted, the next render falls back to the default (PORTFOLIO for Chart, none for Fundamentals).
+The set button in Chart and Fundamentals opens one window for choosing and managing sets. Tapping a name selects it and closes the window; the current choice is green. The currently shown set is remembered per portfolio in localStorage (`pt_chart_set_{portfolioId}` for Chart, `pt_fund_set_{portfolioId}` for Fundamentals) and persists across reloads. If a previously-selected set is deleted, the next render falls back to the default (PORTFOLIO for Chart, none for Fundamentals).
 
-**Managing sets:** the bottom of the picker dropdown has a **MANAGE SETS…** entry that opens a modal listing all sets for the current portfolio, plus a **+ NEW SET** button. For each set there are ✎ (edit name and tickers) and ✕ (delete, with confirmation) buttons. Creating or editing a set opens an inline form with a name input and a checkbox list of all tickers in the portfolio, with **ALL** / **NONE** shortcuts. Saving stores the set in the portfolio JSON; cancelling discards changes.
+**Managing sets:** each set in the window has an eye (shows its tickers), ✎ (edit name and tickers) and ✕ (delete, with confirmation); **+ NEW SET** is below the list. Creating or editing opens an inline form with a name input and a checkbox list of all tickers in the portfolio, with **ALL** / **NONE** shortcuts; while it's open, the rest of the window waits for SAVE or CANCEL. Saving stores the set in the portfolio JSON; a new set isn't selected automatically.
 
 A set with zero tickers can be saved — it simply renders as the corresponding empty placeholder in the views.
 
