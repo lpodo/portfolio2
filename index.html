@@ -65,7 +65,7 @@
       <div class="field" style="flex:1">
         <label>TICKER</label>
         <div style="display:flex;gap:4px;align-items:center">
-          <input type="search" id="fTicker" placeholder="NVDA, CJPU.L, CEBZ.DE..."
+          <input type="search" id="fTicker" class="no-list-arrow" placeholder="NVDA, CJPU.L, CEBZ.DE..."
             inputmode="text" autocomplete="off" autocorrect="off"
             autocapitalize="characters" spellcheck="false"
             list="knownTickers"
@@ -467,7 +467,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.6.10';
+var APP_VERSION = 'v1.6.13';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -930,100 +930,35 @@ function setDefaultBroker(broker) {
   if (getCloudBackend() === 'kv') cloudSaveKV(); else cloudSave();
 }
 
-var _openDictDrop = null;
-var _activeDictPanel = null;
+function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 
-function buildDictDropOptions(field, dict, currentVal) {
-  var opts = '<div class="dict-opt dict-opt-empty" onclick="pickDictVal(\'' + field + '\',\'\')">— (not set) —</div>';
-  if (currentVal && dict.indexOf(currentVal) === -1) {
-    var e0 = currentVal.replace(/'/g,'&#39;');
-    opts += '<div class="dict-opt" onclick="pickDictVal(\'' + field + '\',\'' + e0 + '\')">' + currentVal.replace(/&/g,'&amp;') + '</div>';
-  }
-  dict.forEach(function(v) {
-    var esc = v.replace(/'/g,'&#39;');
-    opts += '<div class="dict-opt" onclick="pickDictVal(\'' + field + '\',\'' + esc + '\')">' + v.replace(/&/g,'&amp;') + '</div>';
-  });
-  opts += '<div class="dict-opt dict-opt-new" onclick="openFieldDictManage(\'' + field + '\')">manage&hellip;</div>';
-  return opts;
+// A form field holding a dictionary value: a hidden input plus a trigger that
+// opens the dictionary's window to choose in (see openDictWindow).
+function dictValueHtml(v) {
+  return v ? escHtml(v) : '<span style="color:var(--dim)">—</span>';
 }
-function buildDictSelectHtml(field, dict, currentVal, label, width) {
-  var id = _dictHiddenId(field);
-  var dispHtml = currentVal ? currentVal.replace(/&/g,'&amp;') : '<span style="color:var(--dim)">—</span>';
-  return '<div class="field" style="position:relative">'
+function buildDictSelectHtml(field, currentVal, label, width, hiddenId) {
+  return '<div class="field" id="dictField_' + field + '">'
     + '<label>' + label + '</label>'
-    + '<input type="hidden" id="' + id + '" value="' + (currentVal || '').replace(/"/g,'&quot;') + '">'
-    + '<div id="dictTrigger_' + field + '" class="dict-trigger" style="width:' + width + '" onclick="toggleDictDropdown(\'' + field + '\')">'
-    + '<span id="dictDisplay_' + field + '">' + dispHtml + '</span>'
+    + '<input type="hidden" id="' + (hiddenId || _dictHiddenId(field)) + '" value="' + (currentVal || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">'
+    + '<div class="dict-trigger" style="width:' + width + '" onclick="openDictField(\'' + field + '\')">'
+    + '<span id="dictDisplay_' + field + '">' + dictValueHtml(currentVal) + '</span>'
     + '<span style="font-size:9px;color:var(--dim);margin-left:4px">&#9660;</span>'
     + '</div>'
-    + '<div id="dictDrop_' + field + '" class="dict-drop" style="min-width:' + width + '">'
-    + buildDictDropOptions(field, dict, currentVal)
-    + '</div>'
-    + '<span id="dictNew_' + field + '" style="display:none;gap:4px;align-items:center">'
-    + '<input type="text" id="dictNewVal_' + field + '" style="width:' + width + ';background:var(--bg);color:var(--bright);border:1px solid var(--border);font-family:var(--font);font-size:11px;padding:3px 4px" autocomplete="off">'
-    + '<button onclick="confirmDictNew(\'' + field + '\')" class="btn btn-green" style="padding:2px 6px;font-size:11px">&#10003;</button>'
-    + '<button onclick="cancelDictNew(\'' + field + '\')" class="btn" style="padding:2px 6px;font-size:11px">&#10005;</button>'
-    + '</span>'
     + '</div>';
 }
-function toggleDictDropdown(field) {
-  if (_openDictDrop && _openDictDrop !== field) {
-    var prev = document.getElementById('dictDrop_' + _openDictDrop);
-    if (prev) prev.style.display = 'none';
-  }
-  var drop = document.getElementById('dictDrop_' + field);
-  if (!drop) return;
-  // The class hides it, so on the first click the inline style is empty —
-  // reading that alone would say "open" and swallow the click.
-  var open = getComputedStyle(drop).display !== 'none';
-  drop.style.display = open ? 'none' : 'block';
-  _openDictDrop = open ? null : field;
-}
-function pickDictVal(field, val) {
-  var id = _dictHiddenId(field);
-  var hidden = document.getElementById(id);
-  if (hidden) hidden.value = val;
+function dictFieldInput(field) { return document.querySelector('#dictField_' + field + ' input'); }
+function setDictField(field, val) {
+  var hidden = dictFieldInput(field);
+  if (hidden) hidden.value = val || '';
   var display = document.getElementById('dictDisplay_' + field);
-  if (display) display.innerHTML = val ? val.replace(/&/g,'&amp;') : '<span style="color:var(--dim)">—</span>';
-  var drop = document.getElementById('dictDrop_' + field);
-  if (drop) drop.style.display = 'none';
-  _openDictDrop = null;
+  if (display) display.innerHTML = dictValueHtml(val);
 }
-function dictNewMode(field) {
-  var drop = document.getElementById('dictDrop_' + field);
-  if (drop) drop.style.display = 'none';
-  var trigger = document.getElementById('dictTrigger_' + field);
-  if (trigger) trigger.style.display = 'none';
-  var ns = document.getElementById('dictNew_' + field);
-  if (ns) ns.style.display = 'inline-flex';
-  var ni = document.getElementById('dictNewVal_' + field);
-  if (ni) { ni.value = ''; ni.focus(); }
-  _openDictDrop = null;
-}
-function confirmDictNew(field) {
-  var input = document.getElementById('dictNewVal_' + field);
-  var val = input ? input.value.trim() : '';
-  if (!val) { cancelDictNew(field); return; }
-  var dict = _dictRef(field);
-  if (!dict) return;
-  var wasEmpty = (field === 'bro' || field === 'broAdd') && dict.length === 0;
-  addToDict(dict, val);
-  // First broker added auto-becomes default
-  if (wasEmpty) _defaultBroker = val;
-  saveDicts();
-  var drop = document.getElementById('dictDrop_' + field);
-  if (drop) drop.innerHTML = buildDictDropOptions(field, dict, val);
-  pickDictVal(field, val);
-  var trigger = document.getElementById('dictTrigger_' + field);
-  if (trigger) trigger.style.display = '';
-  var ns = document.getElementById('dictNew_' + field);
-  if (ns) ns.style.display = 'none';
-}
-function cancelDictNew(field) {
-  var trigger = document.getElementById('dictTrigger_' + field);
-  if (trigger) trigger.style.display = '';
-  var ns = document.getElementById('dictNew_' + field);
-  if (ns) ns.style.display = 'none';
+function openDictField(field) {
+  openDictWindow(dictKeyForField(field), {
+    get: function() { var h = dictFieldInput(field); return h ? h.value : ''; },
+    set: function(v) { setDictField(field, v); }
+  });
 }
 
 // --- Portfolio switcher ---
@@ -1124,13 +1059,11 @@ function archivePortfolio(id) {
 
 function renderBondAddForm(bpId) {
   bondsDb = getBondsDb();
-  var options = '<option value="">— select bond —</option>' + bondsDb.map(function(b) {
-    return '<option value="' + b.id + '">' + b.name + '</option>';
-  }).join('');
+  var options = bondsDb.map(function(b) { return { value: b.id, label: b.name }; });
   return '<div class="add-form" style="margin-top:12px">'
     + '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:8px">+ ADD POSITION</div>'
     + '<div style="margin-bottom:8px">'
-    + '<div class="field"><label>BOND</label><select id="bpBondId" style="width:100%;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:12px;padding:6px 8px;outline:none">' + options + '</select></div>'
+    + '<div class="field"><label>BOND</label>' + darkSelectHtml('bpBondId', options, '— select bond —') + '</div>'
     + '</div>'
     + '<div style="display:flex;gap:8px;margin-bottom:6px">'
     + '<div class="field"><label>QTY</label><input type="number" id="bpQty" placeholder="0" min="0" step="1" style="width:70px"></div>'
@@ -1149,10 +1082,11 @@ function renderBondAddForm(bpId) {
 }
 
 function clearBondPosForm() {
-  ['bpBondId','bpQty','bpClean','bpNkd','bpDate'].forEach(function(id) {
+  ['bpQty','bpClean','bpNkd','bpDate'].forEach(function(id) {
     var el = document.getElementById(id);
     if (el) el.value = '';
   });
+  pickDarkSelect('bpBondId', -1);
   var err = document.getElementById('bpErr');
   if (err) err.textContent = '';
 }
@@ -2447,7 +2381,7 @@ function clearCashEntryForm() {
   var a = document.getElementById('ceAmount'); if (a) a.value = '';
   var c = document.getElementById('ceCurrency'); if (c) c.value = '';
   var hc = document.getElementById('editCashCategory'); if (hc) hc.value = '';
-  var dd = document.getElementById('dictDisplay_ccat'); if (dd) dd.innerHTML = '<span style="color:var(--dim)">—</span>';
+  setDictField('ccat', '');
   window._cashSign = '+';
   var sb = document.getElementById('ceSignBtn'); if (sb) { sb.textContent = '+'; sb.style.color = 'var(--green)'; sb.style.borderColor = 'var(--green)'; }
 }
@@ -3346,7 +3280,7 @@ function closeWorkerRequest() {
 }
 
 // The endpoint and range pickers: the app's dark dropdown (see the filter's
-// filterDropdownTriggerHtml), not a native <select> with its white popup.
+// _filterDropMenuStyle), not a native <select> with its white popup.
 function wrDropHtml(id, label, options, onPick) {
   return '<div onclick="toggleWrDrop(\'' + id + '\')" style="cursor:pointer;height:100%;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:11px;padding:5px 8px;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;user-select:none">'
     + '<span>' + label + '</span><span style="font-size:9px;color:var(--dim);margin-left:6px">&#9660;</span></div>'
@@ -4272,7 +4206,7 @@ function renderAddBrokerSlot() {
   var slot = document.getElementById('addBrokerSlot');
   if (!slot) return;
   var def = getDefaultBroker();
-  slot.innerHTML = buildDictSelectHtml('broAdd', brokerDict, def, 'BROKER', '115px');
+  slot.innerHTML = buildDictSelectHtml('broAdd', def, 'BROKER', '115px');
 }
 
 // Bond decomposition formatting helpers. Used in expanded rows, totals bars, summary.
@@ -4679,8 +4613,20 @@ function getAlertDotsHtml(ticker, alerts) {
 // don't display alert indicators (the alerts still live at the ticker level
 // and apply to any active sibling, but the sold row itself shouldn't show them).
 // ── Flag management ─────────────────────────────────────────────────────────
-// Mirrors the sets modal: a list, an inline form, edit and delete per row.
+// Mirrors the sets window: tapping a name puts that flag on the ticker the
+// window was opened for; an inline form, edit and delete per row.
 window._editingFlagId = null;
+var _flagPickTicker = null;
+
+function openFlagPicker(ticker) {
+  _flagPickTicker = ticker;
+  openFlagsModal();
+}
+function pickFlag(flagId) {
+  var m = document.getElementById('flagsModal');
+  if (m) m.remove();
+  pickTickerFlag(_flagPickTicker, flagId);
+}
 
 function openFlagsModal(editId) {
   window._editingFlagId = editId || null;
@@ -4692,7 +4638,7 @@ function openFlagsModal(editId) {
   overlay.onclick = function(e) { if (e.target === overlay) closeFlagsModal(); };
   overlay.innerHTML = '<div onclick="event.stopPropagation()" style="background:var(--bg2);border:1px solid var(--border);padding:18px 20px;min-width:280px;max-width:90vw;max-height:80vh;overflow-y:auto">'
     + '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">'
-    + '<span style="font-size:11px;letter-spacing:2px;color:var(--dim)">FLAGS</span>'
+    + '<span style="font-size:11px;letter-spacing:2px;color:var(--dim)">FLAGS &middot; <span style="color:var(--bright)">' + _flagPickTicker + '</span></span>'
     + '<button class="btn-icon" onclick="closeFlagsModal()" style="font-size:15px;padding:0 4px">&#10005;</button>'
     + '</div>'
     + '<div id="flagsModalBody"></div>'
@@ -4723,18 +4669,19 @@ function renderFlagsModal() {
       + '<button onclick="cancelEditFlag()" class="btn" style="padding:5px 14px;color:var(--dim)">CANCEL</button>'
       + '</div></div>';
   } else {
-    html += defs.length
-      ? defs.map(function(f) {
-          var used = flagUsageCount(f.id);
-          return '<div style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--border)">'
-            + '<span style="font-size:14px;width:20px">' + (f.icon || '') + '</span>'
-            + '<div style="flex:1;font-size:12px;color:var(--bright);letter-spacing:1px">' + f.name
-            + ' <span style="color:var(--dim);font-size:10px">' + used + (used === 1 ? ' ticker' : ' tickers') + '</span></div>'
-            + '<button class="btn-icon" onclick="openFlagsModal(&apos;' + f.id + '&apos;)" style="font-size:13px;padding:4px 7px">&#9998;</button>'
-            + '<button class="btn-icon" onclick="confirmDeleteFlag(&apos;' + f.id + '&apos;)" style="font-size:13px;padding:4px 7px;color:var(--red)">&#10005;</button>'
-            + '</div>';
-        }).join('')
-      : '<div style="font-size:11px;color:var(--dim);padding:10px 0">No flags yet</div>';
+    var cur = getTickerFlag(_flagPickTicker) || '';
+    html += [{ id: '', name: 'none', icon: '' }].concat(defs).map(function(f) {
+      var used = f.id ? flagUsageCount(f.id) : 0;
+      return '<div style="display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border)">'
+        + '<div onclick="pickFlag(&apos;' + f.id + '&apos;)" style="flex:1;min-width:0;cursor:pointer;display:flex;align-items:center;gap:8px;padding:10px 0;font-size:12px;letter-spacing:1px;color:' + (f.id === cur ? 'var(--green)' : f.id ? 'var(--bright)' : 'var(--dim)') + '">'
+        + '<span style="font-size:14px;width:20px">' + (f.icon || '') + '</span><span>' + f.name
+        + (f.id ? ' <span style="color:var(--dim);font-size:10px">' + used + (used === 1 ? ' ticker' : ' tickers') + '</span>' : '') + '</span></div>'
+        + (f.id
+            ? '<button class="btn-icon" onclick="openFlagsModal(&apos;' + f.id + '&apos;)" style="font-size:13px;padding:4px 7px">&#9998;</button>'
+              + '<button class="btn-icon" onclick="confirmDeleteFlag(&apos;' + f.id + '&apos;)" style="font-size:13px;padding:4px 7px;color:var(--red)">&#10005;</button>'
+            : '')
+        + '</div>';
+    }).join('');
     html += '<div style="margin-top:12px"><button onclick="openFlagsModal(&apos;_new&apos;)" class="btn" style="padding:5px 14px;font-size:10px;letter-spacing:2px">+ NEW FLAG</button></div>';
   }
   body.innerHTML = html;
@@ -4774,35 +4721,15 @@ function confirmDeleteFlag(id) {
 }
 
 // Flag control in the expanded row, above the note — both are ticker-level
-// annotations, so they sit together. The menu lists the user's own flags and
-// ends with a way to manage them, the same shape the sets picker uses.
+// annotations, so they sit together. Opens the flags window to choose.
 function tickerFlagRowHtml(ticker) {
-  var cur = getTickerFlag(ticker);
-  var curDef = cur ? getFlagDef(cur) : null;
-  var label = curDef ? curDef.name : 'none';
-  var opts = [{ v: '', label: 'none', icon: '' }].concat(getFlagDefs().map(function(f) {
-    return { v: f.id, label: f.name, icon: f.icon };
-  }));
-  var menu = '<div id="flagMenu_' + ticker + '" style="display:none;position:absolute;left:0;top:100%;min-width:130px;background:var(--bg2);border:1px solid var(--border);z-index:100">'
-    + opts.map(function(o) {
-        var sel = o.v === (cur || '');
-        return '<div onclick="pickTickerFlag(&apos;' + ticker + '&apos;,&apos;' + o.v + '&apos;)" style="padding:8px 12px;cursor:pointer;font-size:10px;letter-spacing:2px;color:' + (sel ? 'var(--green)' : 'var(--bright)') + '">' + (o.icon ? o.icon + ' ' : '') + o.label + '</div>';
-      }).join('')
-    + '<div style="border-top:1px solid var(--border)"></div>'
-    + '<div onclick="openFlagsModal()" style="padding:8px 12px;cursor:pointer;font-size:10px;letter-spacing:2px;color:var(--dim)">manage flags&hellip;</div>'
-    + '</div>';
+  var curDef = getFlagDef(getTickerFlag(ticker));
   return '<div style="margin-top:6px;line-height:1.4;font-size:10px;color:var(--dim);letter-spacing:1px;display:flex;align-items:center;gap:6px">'
     + '<span style="opacity:0.6">FLAG</span>'
-    + '<div style="position:relative">'
-    + '<div onclick="toggleFlagMenu(&apos;' + ticker + '&apos;)" style="cursor:pointer;color:var(--bright);font-size:10px;letter-spacing:2px;padding:2px 0;display:flex;align-items:center;gap:6px;user-select:none">'
-    + '<span>' + label + '</span><span style="font-size:8px;color:var(--dim)">&#9660;</span>'
-    + '</div>' + menu
+    + '<div onclick="openFlagPicker(&apos;' + ticker + '&apos;)" style="cursor:pointer;color:var(--bright);font-size:10px;letter-spacing:2px;padding:2px 0;display:flex;align-items:center;gap:6px;user-select:none">'
+    + '<span>' + (curDef ? curDef.name : 'none') + '</span><span style="font-size:8px;color:var(--dim)">&#9660;</span>'
     + '</div>'
     + '</div>';
-}
-function toggleFlagMenu(ticker) {
-  var m = document.getElementById('flagMenu_' + ticker);
-  if (m) m.style.display = m.style.display === 'none' ? 'block' : 'none';
 }
 function pickTickerFlag(ticker, flagId) {
   setTickerFlag(ticker, flagId);
@@ -4846,17 +4773,27 @@ var DICT_META = {
 // the edit form and 'broAdd' in the add form, both managing the same list.
 function dictKeyForField(field) {
   if (field === 'bro' || field === 'broAdd' || field === 'broker') return 'broker';
-  if (field === 'ccat') return 'ccat';
+  if (field === 'ccat' || field === 'ccatEdit') return 'ccat';
   return field;
 }
-function openFieldDictManage(field) {
-  openDictManageModal(dictKeyForField(field));
-}
 
-function openDictManageModal(field) {
+// One window to choose a value and to manage the dictionary it comes from.
+// `pick` is where the value goes: get() returns the current one, set(v) takes
+// the choice ('' for none). `forWhat` names it in the heading, `emptyLabel` is
+// the first row.
+var _dictPick = null;
+// Set when values were cleared or the default changed under the views behind.
+// Only then does closing redraw them: a redraw drops what's typed in a form.
+var _dictDirty = false;
+var _dictRows = [];
+var _dictEmptyLabel = '';
+function openDictWindow(field, pick, forWhat, emptyLabel) {
   var meta = DICT_META[field];
   if (!meta) return;
   window._dictManageField = field;
+  _dictPick = pick;
+  _dictDirty = false;
+  _dictEmptyLabel = emptyLabel || '&mdash; not set &mdash;';
   var existing = document.getElementById('dictManageModal');
   if (existing) existing.remove();
   var overlay = document.createElement('div');
@@ -4865,7 +4802,7 @@ function openDictManageModal(field) {
   overlay.onclick = function(e) { if (e.target === overlay) closeDictManageModal(); };
   overlay.innerHTML = '<div onclick="event.stopPropagation()" style="background:var(--bg2);border:1px solid var(--border);padding:18px 20px;min-width:260px;max-width:90vw;max-height:80vh;overflow-y:auto">'
     + '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">'
-    + '<span style="font-size:11px;letter-spacing:2px;color:var(--dim)">' + meta.label + '</span>'
+    + '<span style="font-size:11px;letter-spacing:2px;color:var(--dim)">' + meta.label + (forWhat ? ' &middot; <span style="color:var(--bright)">' + forWhat + '</span>' : '') + '</span>'
     + '<button class="btn-icon" onclick="closeDictManageModal()" style="font-size:15px;padding:0 4px">&#10005;</button>'
     + '</div><div id="dictManageBody"></div></div>';
   document.body.appendChild(overlay);
@@ -4875,7 +4812,14 @@ function closeDictManageModal() {
   var m = document.getElementById('dictManageModal');
   if (m) m.remove();
   window._dictManageField = null;
-  render();
+  _dictPick = null;
+  if (_dictDirty) render();
+  _dictDirty = false;
+}
+function pickDictRow(i) {
+  var pick = _dictPick, v = _dictRows[i];
+  closeDictManageModal();
+  if (pick) pick.set(v);
 }
 // Usage depends on where the value lives: ticker attributes sit in tickerData,
 // brokers on positions, cash categories on cash entries.
@@ -4906,30 +4850,38 @@ function renderDictManageModal() {
   if (!body) return;
   var field = window._dictManageField;
   var dict = DICT_META[field].dict();
-  var html = dict.length
-    ? dict.map(function(v) {
-        var used = dictUsageCount(field, v);
-        var noun = DICT_META[field].kind === 'ticker' ? ' ticker' : ' use';
-        var isDefault = DICT_META[field].kind === 'broker' && _defaultBroker === v;
-        return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)">'
-          + '<div style="flex:1;font-size:12px;color:var(--bright)">' + v
-          + (isDefault ? ' <span style="color:var(--green);font-size:9px;letter-spacing:1px">DEFAULT</span>' : '')
-          + ' <span style="color:var(--dim);font-size:10px">' + used + noun + (used === 1 ? '' : 's') + '</span></div>'
-          + (DICT_META[field].kind === 'broker'
-              ? '<button class="btn-icon" onclick="pickDefaultBrokerFromModal(&apos;' + v.replace(/'/g, "\\'") + '&apos;)" title="' + (isDefault ? 'Clear default' : 'Make default') + '" style="font-size:12px;padding:4px 7px;color:' + (isDefault ? 'var(--green)' : 'var(--dim)') + '">&#9679;</button>'
-              : '')
-          + '<button class="btn-icon" onclick="confirmDeleteDictValue(&apos;' + v.replace(/'/g, "\\'") + '&apos;)" style="font-size:13px;padding:4px 7px;color:var(--red)">&#10005;</button>'
-          + '</div>';
-      }).join('')
-    : '<div style="font-size:11px;color:var(--dim);padding:8px 0">Empty</div>';
+  var kind = DICT_META[field].kind;
+  var cur = (_dictPick && _dictPick.get()) || '';
+  // A value in use but missing from the dictionary still gets its row.
+  _dictRows = [''].concat(cur && dict.indexOf(cur) === -1 ? [cur] : [], dict);
+  var html = _dictRows.map(function(v, i) {
+    var name = '<div onclick="pickDictRow(' + i + ')" style="flex:1;min-width:0;cursor:pointer;padding:11px 0;font-size:12px;color:' + (v === cur ? 'var(--green)' : v ? 'var(--bright)' : 'var(--dim)') + '">';
+    if (!v) return '<div style="display:flex;border-bottom:1px solid var(--border)">' + name + _dictEmptyLabel + '</div></div>';
+    var used = dictUsageCount(field, v);
+    var noun = kind === 'ticker' ? ' ticker' : ' use';
+    var isDefault = kind === 'broker' && getDefaultBroker() === v;
+    var arg = '&apos;' + v.replace(/&/g, '&amp;').replace(/'/g, "\\'").replace(/"/g, '&quot;') + '&apos;';
+    return '<div style="display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border)">'
+      + name + dictValueHtml(v)
+      + (isDefault ? ' <span style="color:var(--green);font-size:9px;letter-spacing:1px">DEFAULT</span>' : '')
+      + ' <span style="color:var(--dim);font-size:10px">' + used + noun + (used === 1 ? '' : 's') + '</span></div>'
+      + (kind === 'broker'
+          // The current default can't be switched off, only replaced: with none
+          // set the first broker would stand in for it anyway.
+          ? '<button class="btn-icon" ' + (isDefault ? 'disabled' : 'onclick="pickDefaultBrokerFromModal(' + arg + ')" title="Make default"') + ' style="font-size:12px;padding:4px 7px;color:' + (isDefault ? 'var(--green);cursor:default' : 'var(--dim)') + '">&#9679;</button>'
+          : '')
+      + '<button class="btn-icon" onclick="confirmDeleteDictValue(' + arg + ')" style="font-size:13px;padding:4px 7px;color:var(--red)">&#10005;</button>'
+      + '</div>';
+  }).join('');
   html += '<div style="display:flex;gap:6px;margin-top:12px">'
-    + '<input type="text" id="dictNewValue" placeholder="new value" autocomplete="off" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:11px;padding:5px 7px;outline:none">'
+    + '<input type="text" id="dictNewValue" placeholder="new value" autocomplete="off" onkeydown="if(event.key===&apos;Enter&apos;)addDictValue()" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:11px;padding:5px 7px;outline:none">'
     + '<button onclick="addDictValue()" class="btn btn-green" style="padding:5px 12px;font-size:11px">ADD</button>'
     + '</div>';
   body.innerHTML = html;
 }
 function pickDefaultBrokerFromModal(v) {
-  setDefaultBroker(_defaultBroker === v ? null : v);
+  setDefaultBroker(v);
+  _dictDirty = true;
   renderDictManageModal();
   save();
 }
@@ -4956,6 +4908,7 @@ function confirmDeleteDictValue(value) {
   var dict = meta.dict();
   var idx = dict.indexOf(value);
   if (idx !== -1) dict.splice(idx, 1);
+  if (used) _dictDirty = true;
   // Clear the value wherever it was used, so nothing points at a name that no
   // longer exists.
   if (meta.kind === 'ticker') {
@@ -4980,40 +4933,28 @@ function confirmDeleteDictValue(value) {
     saveCashPortfolios();
   }
   saveDicts();
+  // The field being filled held it too.
+  if (_dictPick && _dictPick.get() === value) _dictPick.set('');
   renderDictManageModal();
   save();
 }
 
-// One attribute picker: current value plus a menu of the dictionary, ending
-// with a way to manage the dictionary itself. Ticker-level, so it edits in
-// place rather than through the position form — which an aggregated row
-// doesn't even have.
-function tickerAttrPickerHtml(ticker, field, label, dict) {
+// One attribute: its current value, opening the dictionary's window to choose
+// another. Ticker-level, so it edits in place rather than through the position
+// form — which an aggregated row doesn't even have.
+function tickerAttrPickerHtml(ticker, field, label) {
   var cur = getTickerAttr(ticker, field);
-  var menuId = 'attrMenu_' + field + '_' + ticker;
-  var opts = [{ v: '', label: '—' }].concat(dict.map(function(d) { return { v: d, label: d }; }));
-  var menu = '<div id="' + menuId + '" style="display:none;position:absolute;left:0;top:100%;min-width:130px;max-height:220px;overflow-y:auto;background:var(--bg2);border:1px solid var(--border);z-index:100">'
-    + opts.map(function(o) {
-        var sel = o.v === (cur || '');
-        return '<div onclick="pickTickerAttr(&apos;' + ticker + '&apos;,&apos;' + field + '&apos;,&apos;' + o.v.replace(/'/g, "\\'") + '&apos;)" style="padding:7px 12px;cursor:pointer;font-size:11px;color:' + (sel ? 'var(--green)' : 'var(--bright)') + '">' + o.label + '</div>';
-      }).join('')
-    + '<div style="border-top:1px solid var(--border)"></div>'
-    + '<div onclick="openDictManageModal(&apos;' + field + '&apos;)" style="padding:7px 12px;cursor:pointer;font-size:10px;letter-spacing:1px;color:var(--dim)">manage&hellip;</div>'
-    + '</div>';
-  return '<span style="white-space:nowrap;position:relative;display:inline-flex;align-items:center;gap:4px">'
+  return '<span style="white-space:nowrap;display:inline-flex;align-items:center;gap:4px">'
     + '<span style="opacity:0.6">' + label + '</span>'
-    + '<span onclick="toggleAttrMenu(&apos;' + menuId + '&apos;)" style="color:var(--bright);cursor:pointer;display:inline-flex;align-items:center;gap:3px">'
-    + (cur || '—') + '<span style="font-size:8px;color:var(--dim)">&#9660;</span></span>'
-    + menu + '</span>';
+    + '<span onclick="openTickerAttrPicker(&apos;' + ticker + '&apos;,&apos;' + field + '&apos;)" style="color:var(--bright);cursor:pointer;display:inline-flex;align-items:center;gap:3px">'
+    + (cur ? dictValueHtml(cur) : '—') + '<span style="font-size:8px;color:var(--dim)">&#9660;</span></span>'
+    + '</span>';
 }
-function toggleAttrMenu(menuId) {
-  var m = document.getElementById(menuId);
-  if (!m) return;
-  var open = getComputedStyle(m).display !== 'none';
-  // Only one at a time, so a second picker doesn't open behind the first.
-  var all = document.querySelectorAll('[id^="attrMenu_"]');
-  for (var i = 0; i < all.length; i++) all[i].style.display = 'none';
-  m.style.display = open ? 'none' : 'block';
+function openTickerAttrPicker(ticker, field) {
+  openDictWindow(field, {
+    get: function() { return getTickerAttr(ticker, field) || ''; },
+    set: function(v) { pickTickerAttr(ticker, field, v); }
+  }, ticker);
 }
 function pickTickerAttr(ticker, field, value) {
   setTickerAttr(ticker, field, value || null);
@@ -5025,14 +4966,11 @@ function pickTickerAttr(ticker, field, value) {
 // The attribute line. Editable everywhere, realized included: the ticker is the
 // same one, and classifying it often happens after the position is closed.
 function tickerAttrsRowHtml(ticker) {
-  function cell(field, label, dict) {
-    return tickerAttrPickerHtml(ticker, field, label, dict);
-  }
   return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;line-height:1.4;font-size:10px;color:var(--dim);letter-spacing:1px;margin-top:6px">'
-    + cell('category', 'CAT', catDict)
-    + cell('region', 'REG', regDict)
-    + cell('sector', 'SEC', secDict)
-    + cell('group', 'GRP', grpDict)
+    + tickerAttrPickerHtml(ticker, 'category', 'CAT')
+    + tickerAttrPickerHtml(ticker, 'region', 'REG')
+    + tickerAttrPickerHtml(ticker, 'sector', 'SEC')
+    + tickerAttrPickerHtml(ticker, 'group', 'GRP')
     + '</div>';
 }
 
@@ -5098,12 +5036,7 @@ function fillBuyForm(ticker, broker) {
   if (isinEl) isinEl.value = '';
   tryAutofillIsinInAddForm();
 
-  var broInput = document.getElementById('addBroker');
-  var broTrigger = document.getElementById('dictTrigger_broAdd');
-  if (broInput && broker) {
-    broInput.value = broker;
-    if (broTrigger) broTrigger.textContent = broker;
-  }
+  if (broker) setDictField('broAdd', broker);
 
   // The form sits above the table; bring it into view before focusing, or the
   // keyboard opens over a field the user can't see.
@@ -6599,25 +6532,6 @@ document.addEventListener('click', function(e) {
     menu.style.display = 'none';
   }
 });
-// Dismiss open pickers on an outside tap. Without this the only way out of a
-// flag or attribute menu was to pick something, so opening one by mistake
-// forced a change.
-document.addEventListener('click', function(e) {
-  var menus = document.querySelectorAll('[id^="flagMenu_"], [id^="attrMenu_"]');
-  for (var i = 0; i < menus.length; i++) {
-    var fm = menus[i];
-    if (fm.style.display !== 'none' && !fm.parentNode.contains(e.target)) fm.style.display = 'none';
-  }
-  if (_openDictDrop) {
-    var dd = document.getElementById('dictDrop_' + _openDictDrop);
-    var trig = document.getElementById('dictTrigger_' + _openDictDrop);
-    if (dd && !dd.contains(e.target) && (!trig || !trig.contains(e.target))) {
-      dd.style.display = 'none';
-      _openDictDrop = null;
-    }
-  }
-});
-
 // --- Market state icons (user-customizable) ---
 var MARKET_ICONS_DEFAULTS = { regular: '', pre: '🌤️', post: '🌙', closed: '✦' };
 var MARKET_ICONS_STORAGE_KEY = 'pt_market_icons';
@@ -7125,7 +7039,7 @@ window.chartRange = '1mo';
 // Lists the sets with preview/edit/delete inline; tapping a name picks the set
 // (see pickSet). "+ NEW SET" creates one; edit form shows name input + ticker
 // checkboxes. Opened by the chart's and fundamentals' set button, the
-// switcher's ＋ and the filter's MANAGE SETS.
+// switcher's ＋ and the filter's SET.
 
 window._editingSetId = null;  // null = not editing; '_new' = adding; setId = editing existing
 window._expandedSetId = null; // set whose contents are previewed read-only
@@ -7294,7 +7208,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
       + '</tr>';
   }
   // The lot form. Below its broker's table rather than inside it: the table
-  // scrolls sideways, and that would clip the broker picker's list.
+  // scrolls sideways, and the form shouldn't scroll with it.
   function lotEditFormHtml(p) {
     var inp = 'background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:12px;padding:6px 8px;outline:none;box-sizing:border-box';
     var enter = ' onkeydown="if(event.key===\'Enter\')saveLotEdit(' + p.id + ')"';
@@ -7310,7 +7224,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
       + numField('lotEditQty', 'QTY', p.qty)
       + numField('lotEditEntry', 'ENTRY', p.entry)
       + numField('lotEditCurrent', isSold ? 'SOLD' : 'CURRENT', cur)
-      + buildDictSelectHtml('bro', brokerDict, p.broker || null, 'BROKER', '115px')
+      + buildDictSelectHtml('bro', p.broker || null, 'BROKER', '115px')
       + dateField('lotEditDate', 'BUY DATE', p.purchaseDate)
       + (p.sold ? dateField('lotEditSellDate', 'SELL DATE', p.sellDate) : '')
       + '</div>'
@@ -7583,7 +7497,7 @@ function openPositionSetsModal(editSetId) {
 }
 
 // Opens the modal on the global sets — used by the switcher's ＋ and by the
-// filter's MANAGE SETS, both of which deal with ALL POSITIONS subsets rather
+// filter's SET, both of which deal with ALL POSITIONS subsets rather
 // than the open portfolio's own sets.
 function openPositionSetsModalGlobal(pickFor) {
   window._managingGlobalSets = true;
@@ -7597,12 +7511,17 @@ function chartHasPortfolioLine() { return !isWatchlist() && !isAllPositions(); }
 
 // The chart's and fundamentals' set picker is this same window: sets are
 // chosen and managed in one place.
-function openSetsPicker(pickFor) {
+function openSetsPicker(pickFor, editSetId) {
   // Across portfolios these are the global sets. Saying so also keeps the edit
   // form's ticker list whole when a set's own view is open.
   window._managingGlobalSets = isAllPositions();
   window._setsPickFor = pickFor;
-  openPositionSetsModal();
+  openPositionSetsModal(editSetId);
+}
+// ✎ under the chart and the fundamentals table: straight to the shown set's
+// form, as in a global set's own view.
+function editShownSetHtml(pickFor, setId) {
+  return '<button class="btn-icon" onclick="openSetsPicker(&apos;' + pickFor + '&apos;,&apos;' + setId + '&apos;)" title="Edit set" style="font-size:14px;padding:2px 6px">&#9998;</button>';
 }
 
 // What tapping a set's name does depends on where the window was opened from.
@@ -7613,7 +7532,7 @@ function setsPickCurrent() {
   var f = window._setsPickFor;
   if (f === 'chart') return getChartSelectedSet();
   if (f === 'fundamentals') return getFundamentalsSelectedSet();
-  if (f === 'filter') return window._filterSetVal || null;
+  if (f === 'filter') return window._filterSetVal || '';
   return isSetContext() ? currentSetId : null;
 }
 function pickSet(setId) {
@@ -7635,19 +7554,10 @@ function closePositionSetsModal() {
   var wasGlobal = window._managingGlobalSets;
   window._managingGlobalSets = false;
   render();
-  // If this was opened from the filter, refresh the filter's custom SET
-  // dropdown in place so a just-created set shows up, keeping other choices.
-  if (wasGlobal) {
-    var menu = document.getElementById('filterMenuSet');
-    if (menu) {
-      // A set the user had chosen may have been deleted → fall back to "any".
-      if (window._filterSetVal && !(allPositionSets || []).some(function(s) { return s.id === window._filterSetVal; })) {
-        window._filterSetVal = '';
-      }
-      menu.outerHTML = filterSetMenuHtml();
-      var disp = document.getElementById('filterDispSet');
-      if (disp) disp.innerHTML = filterDropdownLabel('Set');
-    }
+  // The filter behind may name a set just renamed or deleted.
+  if (wasGlobal && document.getElementById('filterDispSet')) {
+    var kept = (allPositionSets || []).some(function(x) { return x.id === window._filterSetVal; });
+    selectFilterSet(kept ? window._filterSetVal : '');
   }
 }
 
@@ -7718,10 +7628,18 @@ function renderPositionSetsModal() {
       + '<span style="color:' + (id === picked ? 'var(--green)' : 'var(--bright)') + ';letter-spacing:1px">' + name + '</span>'
       + (note ? ' <span style="color:var(--dim);font-size:10px">' + note + '</span>' : '') + '</div>';
   }
-  // The chart's own option, above the sets: the whole portfolio as one line. A
-  // watchlist and ALL POSITIONS have no such line.
-  var portfolioRowHtml = window._setsPickFor === 'chart' && chartHasPortfolioLine()
-    ? '<div style="margin:-6px 24px 14px 0;padding:0 12px">' + pickNameHtml('portfolio', 'PORTFOLIO', '') + '</div>'
+  // The caller's own option, a section of its own above the sets: for the chart
+  // the whole portfolio as one line (a watchlist and ALL POSITIONS have none),
+  // for the filter any.
+  function sectionHead(t) { return '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:12px">' + t + '</div>'; }
+  function ownOptionSection(head, nameHtml) {
+    return sectionHead(head) + '<div style="padding:0 12px;border-bottom:1px solid var(--border);margin-bottom:18px">' + nameHtml + '</div>';
+  }
+  // Owned ones only: watch lots aren't part of the portfolio's line.
+  var ownedCount = activeTickerCount(currentPortfolio() || {});
+  var ownOptionHtml = window._setsPickFor === 'chart' && chartHasPortfolioLine()
+      ? ownOptionSection('WHOLE PORTFOLIO', pickNameHtml('portfolio', 'PORTFOLIO', ownedCount + (ownedCount === 1 ? ' ticker' : ' tickers')))
+    : window._setsPickFor === 'filter' ? ownOptionSection('NO SET', pickNameHtml('', '&mdash; any &mdash;', ''))
     : '';
 
   var setsListHtml = sets.length === 0 && editing !== '_new'
@@ -7762,8 +7680,8 @@ function renderPositionSetsModal() {
 
   modal.innerHTML = '<div style="background:var(--bg2);border:1px solid var(--border);padding:18px 18px 16px;min-width:280px;max-width:480px;width:100%;position:relative">'
     + '<button class="btn-icon" onclick="closePositionSetsModal()" style="position:absolute;top:10px;right:10px;font-size:16px">&#10005;</button>'
-    + portfolioRowHtml
-    + '<div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin-bottom:12px">POSITION SETS</div>'
+    + ownOptionHtml
+    + sectionHead('POSITION SETS')
     + setsListHtml
     + newRowHtml
     + '</div>';
@@ -9814,7 +9732,7 @@ var CHART_COLORS = ['#00c48c','#5b9cf6','#f6c15b','#e05c5c','#b47ef6','#5bf6e4',
 
 
 
-function loadPositionsChartData(range, selectedTickers) {
+function loadPositionsChartData(range, selectedTickers, setId) {
   var baseUrl = getApiKey() ? getApiKey().replace(/\/+$/, '') : '';
   var token = getToken();
   if (!baseUrl || !selectedTickers.length) {
@@ -9889,7 +9807,7 @@ function loadPositionsChartData(range, selectedTickers) {
       document.getElementById('chartArea').innerHTML = '<span>Not enough data</span>';
       return;
     }
-    renderMultiChart(lines);
+    renderMultiChart(lines, editShownSetHtml('chart', setId));
   });
 }
 
@@ -10043,7 +9961,7 @@ function clearChartCacheAndReload() {
   });
 }
 
-function renderMultiChart(lines) {
+function renderMultiChart(lines, legendEnd) {
   var el = document.getElementById('chartArea');
   if (!el) return;
   var W = el.offsetWidth || 340;
@@ -10104,6 +10022,7 @@ function renderMultiChart(lines) {
         return '<span style="font-size:10px;color:' + l.color + '">' + l.name + ' ' + (last !== null ? (last>=0?'+':'') + last.toFixed(2) + '%' : '—') + '</span>';
       }).join('')
     + '<span onclick="clearChartCacheAndReload()" title="Reload chart data" style="cursor:pointer;font-size:14px;color:var(--dim);margin-left:4px;line-height:1">&#8635;</span>'
+    + (legendEnd || '')
     + '</div>';
   el.innerHTML = '<div style="display:flex;flex-direction:column">'
     + '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + svgYTicks + zeroLine + svgLines + svgXTicks + '</svg>'
@@ -10193,18 +10112,19 @@ function setAggregated(on) {
   render();
 }
 
-// Custom dropdown for the filter (broker/set), matching the chart set picker
-// and Add-form pickers — a trigger button + a dark absolute menu — instead of a
-// native <select>, whose mobile popup is oversized and off-theme.
+// The filter's BROKER and SET: a trigger showing the choice, opening the same
+// window that manages the brokers or the sets.
 function filterDropdownTriggerHtml(which) {
-  var lc = which.toLowerCase();
-  var label = filterDropdownLabel(which);
-  return '<div id="filterTrig' + which + '" onclick="toggleFilterDrop(\'' + lc + '\')" '
+  return '<div onclick="openFilter' + which + 'Picker()" '
     + 'style="cursor:pointer;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:13px;padding:7px 8px;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;user-select:none">'
-    + '<span id="filterDisp' + which + '">' + label + '</span>'
+    + '<span id="filterDisp' + which + '">' + filterDropdownLabel(which) + '</span>'
     + '<span style="font-size:9px;color:var(--dim);margin-left:6px">&#9660;</span>'
     + '</div>';
 }
+function openFilterBrokerPicker() {
+  openDictWindow('broker', { get: function() { return window._filterBrokerVal; }, set: selectFilterBroker }, 'FILTER', '&mdash; any &mdash;');
+}
+function openFilterSetPicker() { openPositionSetsModalGlobal('filter'); }
 function filterDropdownLabel(which) {
   if (which === 'Broker') {
     return window._filterBrokerVal
@@ -10215,49 +10135,54 @@ function filterDropdownLabel(which) {
   var set = sid ? getPositionSets(ALL_POSITIONS_CTX).find(function(s) { return s.id === sid; }) : null;
   return set ? set.name.replace(/</g, '&lt;') : '<span style="color:var(--dim)">&mdash; any &mdash;</span>';
 }
+// The app's dark dropdown menu, in place of a native <select>, whose mobile
+// popup is oversized and off-theme.
 var _filterDropMenuStyle = 'display:none;position:absolute;left:0;right:0;top:100%;background:var(--bg2);border:1px solid var(--border);z-index:100;max-height:220px;overflow-y:auto';
+// A <select> in that style: `id` is a hidden input holding the chosen value,
+// so a form reads it as it would the real thing. options: [{ value, label }].
+var _darkSelects = {};
+function darkSelectHtml(id, options, placeholder) {
+  _darkSelects[id] = { options: options, placeholder: placeholder };
+  return '<div id="' + id + 'Box" style="position:relative">'
+    + '<input type="hidden" id="' + id + '" value="">'
+    + '<div onclick="toggleDarkSelect(\'' + id + '\')" style="cursor:pointer;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:12px;padding:6px 8px;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;user-select:none">'
+    + '<span id="' + id + 'Disp"><span style="color:var(--dim)">' + placeholder + '</span></span>'
+    + '<span style="font-size:9px;color:var(--dim);margin-left:6px">&#9660;</span></div>'
+    + '<div id="' + id + 'Menu" style="' + _filterDropMenuStyle + '">'
+    + options.map(function(o, i) { return filterDropOptionHtml(escHtml(o.label), 'pickDarkSelect(\'' + id + '\',' + i + ')', false); }).join('')
+    + '</div></div>';
+}
+function toggleDarkSelect(id) {
+  var m = document.getElementById(id + 'Menu');
+  if (m) m.style.display = m.style.display === 'none' ? 'block' : 'none';
+}
+function pickDarkSelect(id, i) {
+  var sel = _darkSelects[id], h = document.getElementById(id);
+  if (!sel || !h) return;
+  var o = sel.options[i];
+  h.value = o ? o.value : '';
+  document.getElementById(id + 'Disp').innerHTML = o ? escHtml(o.label) : '<span style="color:var(--dim)">' + sel.placeholder + '</span>';
+  var m = document.getElementById(id + 'Menu');
+  m.style.display = 'none';
+  for (var k = 0; k < m.children.length; k++) m.children[k].style.color = k === i ? 'var(--green)' : 'var(--bright)';
+}
+// A tap elsewhere closes it, as it would a real one.
+document.addEventListener('click', function(e) {
+  Object.keys(_darkSelects).forEach(function(id) {
+    var box = document.getElementById(id + 'Box');
+    if (box && !box.contains(e.target)) document.getElementById(id + 'Menu').style.display = 'none';
+  });
+});
 function filterDropOptionHtml(labelHtml, onclick, selected) {
   return '<div onclick="' + onclick + '" style="padding:10px 14px;cursor:pointer;font-size:11px;letter-spacing:2px;color:' + (selected ? 'var(--green)' : 'var(--bright)') + '">' + labelHtml + '</div>';
-}
-function filterBrokerMenuHtml() {
-  var cur = window._filterBrokerVal;
-  var html = '<div id="filterMenuBroker" style="' + _filterDropMenuStyle + '">';
-  html += filterDropOptionHtml('&mdash; any &mdash;', "selectFilterBroker('')", !cur);
-  html += brokerDict.slice().sort(function(a, b) { return a.localeCompare(b); }).map(function(b) {
-    var esc = b.replace(/'/g, "\\'").replace(/</g, '&lt;');
-    return filterDropOptionHtml(b.replace(/</g, '&lt;'), "selectFilterBroker('" + esc + "')", b === cur);
-  }).join('');
-  html += '</div>';
-  return html;
-}
-function filterSetMenuHtml() {
-  var cur = window._filterSetVal;
-  var html = '<div id="filterMenuSet" style="' + _filterDropMenuStyle + '">';
-  html += filterDropOptionHtml('&mdash; any &mdash;', "selectFilterSet('')", !cur);
-  html += getPositionSets(ALL_POSITIONS_CTX).map(function(s) {
-    return filterDropOptionHtml(s.name.replace(/</g, '&lt;'), "selectFilterSet('" + s.id + "')", s.id === cur);
-  }).join('');
-  html += '<div style="border-top:1px solid var(--border)"></div>';
-  html += '<div onclick="openPositionSetsModalGlobal(&apos;filter&apos;)" style="padding:10px 14px;cursor:pointer;font-size:10px;letter-spacing:2px;color:var(--dim)">MANAGE SETS&hellip;</div>';
-  html += '</div>';
-  return html;
-}
-function toggleFilterDrop(which) {
-  var other = which === 'broker' ? 'Set' : 'Broker';
-  var om = document.getElementById('filterMenu' + other);
-  if (om) om.style.display = 'none';
-  var m = document.getElementById('filterMenu' + (which === 'broker' ? 'Broker' : 'Set'));
-  if (m) m.style.display = m.style.display === 'none' ? 'block' : 'none';
 }
 function selectFilterBroker(v) {
   window._filterBrokerVal = v;
   document.getElementById('filterDispBroker').innerHTML = filterDropdownLabel('Broker');
-  var m = document.getElementById('filterMenuBroker'); if (m) m.style.display = 'none';
 }
 function selectFilterSet(v) {
   window._filterSetVal = v;
   document.getElementById('filterDispSet').innerHTML = filterDropdownLabel('Set');
-  var m = document.getElementById('filterMenuSet'); if (m) m.style.display = 'none';
 }
 
 function openFilterModal() {
@@ -10276,10 +10201,10 @@ function openFilterModal() {
     + '<input type="date" id="filterDateFrom" value="' + curDate + '" style="' + fieldInputStyle + '"></div>'
     + '<div class="field" style="margin-bottom:18px"><label>SELL DATE FROM</label>'
     + '<input type="date" id="filterSellDateFrom" value="' + curSellDate + '" style="' + fieldInputStyle + '"></div>'
-    + '<div class="field" style="margin-bottom:18px;position:relative"><label>BROKER</label>'
-    + filterDropdownTriggerHtml('Broker') + filterBrokerMenuHtml() + '</div>'
-    + '<div class="field" style="margin-bottom:18px;position:relative"><label>SET</label>'
-    + filterDropdownTriggerHtml('Set') + filterSetMenuHtml() + '</div>'
+    + '<div class="field" style="margin-bottom:18px"><label>BROKER</label>'
+    + filterDropdownTriggerHtml('Broker') + '</div>'
+    + '<div class="field" style="margin-bottom:18px"><label>SET</label>'
+    + filterDropdownTriggerHtml('Set') + '</div>'
     + '<div style="display:flex;gap:10px">'
     + '<button class="btn-primary" onclick="applyFilterModal()" style="flex:1">APPLY</button>'
     + '<button class="btn" onclick="clearFilter()" style="flex:1">RESET</button>'
@@ -11132,7 +11057,7 @@ function render() {
             + '<div class="field"><label>DATE</label><input type="date" id="ce_date_' + e.id + '" value="' + e.date + '" style="width:130px;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:12px;padding:5px 8px;outline:none"></div>'
             + '<div class="field"><label>AMOUNT</label><input type="number" step="any" id="ce_amt_' + e.id + '" value="' + e.amount + '" style="width:100px"></div>'
             + '<div class="field"><label>CURRENCY</label><input type="search" id="ce_cur_' + e.id + '" value="' + amtCur + '" autocomplete="off" autocapitalize="characters" oninput="this.value=this.value.toUpperCase()" maxlength="3" style="width:52px;text-align:center;text-transform:uppercase"></div>'
-            + '<div class="field"><label>CATEGORY</label><input type="search" id="ce_cat_' + e.id + '" value="' + (e.category || '').replace(/"/g,'&quot;') + '" list="cashCatList" autocomplete="off" style="width:140px"></div>'
+            + buildDictSelectHtml('ccatEdit', e.category, 'CATEGORY', '140px', 'ce_cat_' + e.id)
             + '<div style="display:flex;gap:6px;align-self:flex-end">'
             + '<button class="btn btn-green" style="padding:6px 12px" onclick="saveCashEntryEdit(\'' + e.id + '\')">SAVE</button>'
             + '<button class="btn" style="padding:6px 12px;color:var(--dim)" onclick="editCashEntryId=null;render()">CANCEL</button>'
@@ -11158,9 +11083,7 @@ function render() {
         + '<td style="padding:8px 6px" colspan="2">TOTAL</td>'
         + '<td class="' + totalClass + '" style="white-space:nowrap;padding:8px 6px">' + totalStr + '</td>'
         + '<td></td></tr>';
-      var datalist = '<datalist id="cashCatList">' + cashCatDict.map(function(c) { return '<option value="' + c.replace(/"/g,'&quot;') + '">'; }).join('') + '</datalist>';
-      return datalist
-        + '<table class="positions" style="width:100%"><thead><tr>'
+      return '<table class="positions" style="width:100%"><thead><tr>'
         + '<th style="text-align:left;width:110px">DATE</th>'
         + '<th style="text-align:left">CATEGORY</th>'
         + '<th style="text-align:left">AMOUNT</th>'
@@ -11184,22 +11107,7 @@ function render() {
           + '<input type="number" step="any" min="0" id="ceAmount" placeholder="100.00" style="width:100px">'
           + '</div></div>'
         + '<div class="field"><label>CURRENCY</label><input type="search" id="ceCurrency" placeholder="' + pCur + '" autocomplete="off" autocapitalize="characters" oninput="this.value=this.value.toUpperCase()" maxlength="3" style="width:60px;text-align:center;text-transform:uppercase"></div>'
-        + '<div class="field" style="position:relative">'
-          + '<label>CASH CATEGORY</label>'
-          + '<input type="hidden" id="editCashCategory" value="">'
-          + '<div id="dictTrigger_ccat" class="dict-trigger" style="width:160px" onclick="toggleDictDropdown(\'ccat\')">'
-            + '<span id="dictDisplay_ccat"><span style="color:var(--dim)">—</span></span>'
-            + '<span style="font-size:9px;color:var(--dim);margin-left:4px">&#9660;</span>'
-          + '</div>'
-          + '<div id="dictDrop_ccat" class="dict-drop" style="min-width:160px">'
-            + buildDictDropOptions('ccat', cashCatDict, '')
-          + '</div>'
-          + '<span id="dictNew_ccat" style="display:none;gap:4px;align-items:center">'
-            + '<input type="text" id="dictNewVal_ccat" style="width:160px;background:var(--bg);color:var(--bright);border:1px solid var(--border);font-family:var(--font);font-size:11px;padding:3px 4px" autocomplete="off">'
-            + '<button onclick="confirmDictNew(\'ccat\')" class="btn btn-green" style="padding:2px 6px;font-size:11px">&#10003;</button>'
-            + '<button onclick="cancelDictNew(\'ccat\')" class="btn" style="padding:2px 6px;font-size:11px">&#10005;</button>'
-          + '</span>'
-          + '</div>'
+        + buildDictSelectHtml('ccat', '', 'CASH CATEGORY', '160px')
         + '<button class="btn btn-green" onclick="addCashEntry()" style="padding:7px 14px">+ ADD</button>'
         + '</div></div>';
     }
@@ -12230,9 +12138,9 @@ function render() {
     } else if (selSet) {
       var tickers = selSet.tickers.filter(function(t) { return getChartUniqueTickers().indexOf(t) !== -1; });
       if (tickers.length === 0) {
-        document.getElementById('chartArea').innerHTML = '<div style="color:var(--dim);font-size:11px">No positions in this set</div>';
+        document.getElementById('chartArea').innerHTML = '<div style="color:var(--dim);font-size:11px">No positions in this set ' + editShownSetHtml('chart', selSet.id) + '</div>';
       } else {
-        loadPositionsChartData(chartRange, tickers);
+        loadPositionsChartData(chartRange, tickers, selSet.id);
       }
     } else {
       // No set selected and no portfolio option (watchlist) → empty state
@@ -12315,13 +12223,14 @@ function render() {
         + '</div>';
     }
 
-    // Footer note for non-equity skipped tickers
-    var skippedNote = '';
-    if (fSkippedCount > 0 && selSet) {
-      skippedNote = '<div style="margin-top:12px;font-size:10px;color:var(--dim);text-align:left;opacity:0.7">'
-        + fSkippedCount + ' non-equity ' + (fSkippedCount === 1 ? 'ticker' : 'tickers') + ' (ETF / index / etc.) skipped'
+    // Footer: the non-equity tickers skipped, if any, and the set's ✎.
+    var fFooter = !selSet ? ''
+      : '<div style="margin-top:12px;font-size:10px;color:var(--dim);display:flex;align-items:center;gap:6px">'
+        + (fSkippedCount > 0
+            ? '<span style="opacity:0.7">' + fSkippedCount + ' non-equity ' + (fSkippedCount === 1 ? 'ticker' : 'tickers') + ' (ETF / index / etc.) skipped</span>'
+            : '')
+        + editShownSetHtml('fundamentals', selSet.id)
         + '</div>';
-    }
 
     area.innerHTML = '<div style="padding:8px 0 4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">'
       + tabsHtml
@@ -12329,7 +12238,7 @@ function render() {
       + '<button onclick="openSetsPicker(&apos;fundamentals&apos;)" style="font-size:9px;letter-spacing:1px;padding:4px 8px;cursor:pointer;font-family:var(--font);' + fundBtnStyle + '">' + selLabel + '</button>'
       + '</div>'
       + fContent
-      + skippedNote;
+      + fFooter;
     return;
   }
 
@@ -12813,15 +12722,6 @@ if (_restoredView && _restoredView.switcherOpen && !_notifView) {
 autoCloudLoad(function(loaded) {
   if (loaded) render();
   if (getApiKey()) refreshAll();
-});
-document.addEventListener('click', function(e) {
-  if (!_openDictDrop) return;
-  var drop = document.getElementById('dictDrop_' + _openDictDrop);
-  var trigger = document.getElementById('dictTrigger_' + _openDictDrop);
-  if (drop && !drop.contains(e.target) && trigger && !trigger.contains(e.target)) {
-    drop.style.display = 'none';
-    _openDictDrop = null;
-  }
 });
 // Refresh prices when the app returns to the foreground (mobile / PWA
 // background → foreground). Without this, the user sees prices from
