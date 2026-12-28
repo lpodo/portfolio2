@@ -49,6 +49,7 @@ The app is only the client half. It stores your portfolios and draws the interfa
   - [CSV Position Import / Export](#csv-position-import--export)
   - [Backup & Restore](#backup--restore)
   - [Ticker Rename](#ticker-rename)
+  - [Worker Request](#worker-request)
   - [Cloud Sync](#cloud-sync)
   - [Exchange Support](#exchange-support)
 - [Technical Implementation](#technical-implementation)
@@ -854,6 +855,12 @@ When a company changes its symbol (HURA.TO → URA.TO), Settings → **RENAME TI
 - loads the new ticker's market data and drops the old ticker's cached fundamentals, earnings and chart history.
 
 The old symbol is kept in the new ticker's data (`formerly`). Regular and realized portfolios accept only EQUITY/ETF, so a new ticker of another type is refused when the old one is held there.
+
+## Worker Request
+
+**Settings → WORKER REQUEST** sends a raw GET to your worker with the token and KV key the app already uses, and shows the status, the time and the response, JSON indented. **COPY** copies the status line and the response.
+
+Pick an endpoint; a ticker field appears for those that take one, RANGE for `/api/history`, MODULES for `/api/quotesummary`. Only read-only endpoints are listed — quote, the debug ones, history, quotesummary, hours, profile, snapshots and their preview, alerts, kv/meta, push/key; nothing that writes, and not `/api/kv` itself. The list is `WORKER_ENDPOINTS` in `index.html`.
 
 ## Cloud Sync
 

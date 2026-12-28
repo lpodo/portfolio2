@@ -382,6 +382,22 @@
 
   <div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin:14px 0 8px">APPEARANCE</div>
   <button class="btn" onclick="openAppearance()">CUSTOMIZE</button>
+
+  <div style="font-size:9px;color:var(--dim);letter-spacing:2px;margin:14px 0 8px">WORKER REQUEST</div>
+  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+    <select id="wrEndpoint" onchange="updateWorkerRequestForm()" style="flex:1 1 150px;min-width:0;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:11px;padding:5px 6px;outline:none"></select>
+    <input type="text" id="wrTicker" list="renameTickerList" placeholder="TICKER" onfocus="fillRenameTickerList()" onkeydown="if(event.key==='Enter')sendWorkerRequest()" style="flex:1 1 70px;min-width:0;font-size:11px;text-transform:uppercase" autocomplete="off">
+    <select id="wrRange" style="flex:0 0 auto;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:11px;padding:5px 6px;outline:none"></select>
+    <input type="text" id="wrModules" value="price" placeholder="MODULES" onkeydown="if(event.key==='Enter')sendWorkerRequest()" style="flex:1 1 90px;min-width:0;font-size:11px" autocomplete="off">
+    <button class="btn" onclick="sendWorkerRequest()" style="padding:5px 10px;font-size:9px;letter-spacing:1px">SEND</button>
+  </div>
+  <div id="wrResult" style="display:none;margin-top:8px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+      <span id="wrStatus" style="font-size:10px;letter-spacing:1px;color:var(--dim)"></span>
+      <button class="btn" onclick="copyWorkerResponse()" id="wrCopy" style="padding:3px 8px;font-size:9px;letter-spacing:1px">COPY</button>
+    </div>
+    <pre id="wrBody" style="margin:0;max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--border);padding:8px;font-family:var(--font);font-size:10px;line-height:1.4;color:var(--bright);white-space:pre;-webkit-user-select:text;user-select:text"></pre>
+  </div>
 </div>
 
 <!-- Settings toggle button -->
@@ -440,7 +456,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.6.7';
+var APP_VERSION = 'v1.6.8';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -3283,6 +3299,98 @@ function restoreHistory(event) {
 // A rare action, so it lives in Settings: old and new symbol, CHECK fetches
 // the new one, and a confirmation lays out everything known about it and
 // what the rename will touch before anything changes (see core.js).
+// ── Worker request (Settings) ──────────────────────────────────────────────
+// Raw GET requests to the user's own worker, with the token and KV key the
+// app sends anyway — for checking what the worker and Yahoo return without
+// curl. Read-only endpoints only; one entry here per endpoint.
+//   ticker — needs ?ticker=; param — an extra query field (range / modules).
+var WORKER_ENDPOINTS = [
+  { path: '/api/quote',             ticker: true },
+  { path: '/api/debug',             ticker: true },
+  { path: '/api/debug1',            ticker: true },
+  { path: '/api/debug2',            ticker: true },
+  { path: '/api/debug3',            ticker: true },
+  { path: '/api/history',           ticker: true, param: 'range' },
+  { path: '/api/quotesummary',      ticker: true, param: 'modules' },
+  { path: '/api/hours',             ticker: true },
+  { path: '/api/profile',           ticker: true },
+  { path: '/api/snapshots' },
+  { path: '/api/snapshots/preview' },
+  { path: '/api/alerts' },
+  { path: '/api/kv/meta' },
+  { path: '/api/push/key' }
+];
+var WORKER_RANGES = ['1d', '5d', '1mo', '3mo', '6mo', '1y', '5y'];
+var _workerResponseText = '';
+
+function workerEndpoint() {
+  var sel = document.getElementById('wrEndpoint');
+  return WORKER_ENDPOINTS[sel ? sel.selectedIndex : 0] || WORKER_ENDPOINTS[0];
+}
+
+// Fills the selects once and shows only the fields the chosen endpoint takes.
+function updateWorkerRequestForm() {
+  var sel = document.getElementById('wrEndpoint');
+  var range = document.getElementById('wrRange');
+  if (!sel || !range) return;
+  if (!sel.options.length) {
+    sel.innerHTML = WORKER_ENDPOINTS.map(function(e) { return '<option>' + e.path + '</option>'; }).join('');
+    range.innerHTML = WORKER_RANGES.map(function(r) { return '<option' + (r === '1mo' ? ' selected' : '') + '>' + r + '</option>'; }).join('');
+  }
+  var e = workerEndpoint();
+  document.getElementById('wrTicker').style.display = e.ticker ? '' : 'none';
+  range.style.display = e.param === 'range' ? '' : 'none';
+  document.getElementById('wrModules').style.display = e.param === 'modules' ? '' : 'none';
+}
+
+function showWorkerResponse(status, text, color) {
+  document.getElementById('wrResult').style.display = '';
+  var st = document.getElementById('wrStatus');
+  st.textContent = status;
+  st.style.color = color || 'var(--dim)';
+  document.getElementById('wrBody').textContent = text;
+  _workerResponseText = text;
+}
+
+function sendWorkerRequest() {
+  var base = getApiKey() ? getApiKey().replace(/\/+$/, '') : '';
+  if (!base) { showWorkerResponse('No worker URL in Settings', '', 'var(--red)'); return; }
+  var e = workerEndpoint();
+  var q = [];
+  if (e.ticker) {
+    var t = (document.getElementById('wrTicker').value || '').trim().toUpperCase();
+    if (!t) { showWorkerResponse('Enter a ticker', '', 'var(--red)'); return; }
+    q.push('ticker=' + encodeURIComponent(t));
+  }
+  if (e.param === 'range') q.push('range=' + encodeURIComponent(document.getElementById('wrRange').value));
+  if (e.param === 'modules') q.push('modules=' + encodeURIComponent((document.getElementById('wrModules').value || '').trim()));
+  var path = e.path + (q.length ? '?' + q.join('&') : '');
+  var headers = { 'X-API-Token': getToken() };
+  if (getKvKey()) headers['X-KV-Key'] = getKvKey();
+  showWorkerResponse('GET ' + path + ' …', '');
+  var t0 = Date.now();
+  fetch(base + path, { headers: headers, cache: 'no-store' }).then(function(r) {
+    return r.text().then(function(body) {
+      var ms = Date.now() - t0;
+      // Pretty-print JSON; anything else as it came.
+      var text = body;
+      try { text = JSON.stringify(JSON.parse(body), null, 2); } catch (err) {}
+      showWorkerResponse(r.status + ' · ' + ms + ' ms · GET ' + path, text, r.ok ? 'var(--green)' : 'var(--red)');
+    });
+  }).catch(function(err) {
+    showWorkerResponse('✗ ' + (err && err.message || err) + ' · GET ' + path, '', 'var(--red)');
+  });
+}
+
+function copyWorkerResponse() {
+  var btn = document.getElementById('wrCopy');
+  var text = (document.getElementById('wrStatus').textContent || '') + '\n' + _workerResponseText;
+  function done(ok) { if (btn) { btn.textContent = ok ? 'COPIED' : 'COPY FAILED'; setTimeout(function() { btn.textContent = 'COPY'; }, 1500); } }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function() { done(true); }, function() { done(false); });
+  } else done(false);
+}
+
 function fillRenameTickerList() {
   var dl = document.getElementById('renameTickerList');
   if (!dl) return;
@@ -4051,6 +4159,7 @@ function toggleSettings() {
     renderAlertCheckSettings(); renderPushStatus(); refreshAlertSettingsFromCloud();
     var agg = document.getElementById('aggChk');
     if (agg) agg.checked = aggregatedMode;
+    updateWorkerRequestForm();
   }
 }
 function closeSettings() {
