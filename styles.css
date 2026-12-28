@@ -176,6 +176,9 @@
      fallbacks cover other engines. These are secrets, not login credentials. */
   .masked-secret { -webkit-text-security: disc; -moz-text-security: disc; text-security: disc; }
   .settings-note { font-size: 10px; color: var(--dim); margin-top: 8px; }
+  /* Ticker fields with suggestions (<datalist>): no dropdown arrow — the
+     suggestions show as you type, and the arrow read as a select. */
+  .no-list-arrow::-webkit-calendar-picker-indicator { display: none !important; }
   .overlay { display: none; position: fixed; inset: 0; z-index: 150; }
   .overlay.open { display: block; }
 

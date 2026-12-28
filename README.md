@@ -858,7 +858,7 @@ The old symbol is kept in the new ticker's data (`formerly`). Regular and realiz
 
 ## Worker Request
 
-**Settings → WORKER REQUEST** sends a raw GET to your worker with the token and KV key the app already uses, and shows the status, the time and the response, JSON indented. **COPY** copies the status line and the response.
+**Settings → DEBUG → WORKER REQUEST** opens a panel at the top of the screen that sends a raw GET to your worker with the token and KV key the app already uses, and shows the status, the time and the response, JSON indented. **COPY** copies the status line and the response.
 
 Pick an endpoint; a ticker field appears for those that take one, RANGE for `/api/history`, MODULES for `/api/quotesummary`. Only read-only endpoints are listed — quote, the debug ones, history, quotesummary, hours, profile, snapshots and their preview, alerts, kv/meta, push/key; nothing that writes, and not `/api/kv` itself. The list is `WORKER_ENDPOINTS` in `index.html`.
 
