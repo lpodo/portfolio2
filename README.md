@@ -84,7 +84,7 @@ The portfolio switcher has three tabs:
 
 ### Multi-currency portfolios
 
-Each position carries its own currency (from Yahoo Finance). ENTRY/CURRENT show the position currency symbol. Totals and weights are converted to the portfolio base currency via live FX rates (`EURUSD=X` etc.).
+Each position carries its own currency (from Yahoo Finance). ENTRY/CURRENT show the position currency symbol. Totals and weights are converted to the portfolio base currency via live FX rates (`EURUSD=X` etc.). When a rate can't be loaded, the last one this device saw is used, and a yellow line gives its time. If there never was one, everything that needs it shows a dash — totals and weights included — and a red line names the rate. This holds in every view and in the weights of a CSV export.
 
 ### Watchlist portfolios
 
@@ -1196,6 +1196,8 @@ Primary on-device storage:
 - `pt_chart_set_{portfolioId}` — currently selected set in the Chart view (a set ID or the string `portfolio` for PORTFOLIO mode)
 - `pt_fund_set_{portfolioId}` — currently selected set in the Fundamentals view (a set ID, or absent for "no selection")
 - `chart_hist_{ticker}_{range}` — historical price cache (daily TTL)
+- `fx_hist_{pair}_{range}` — exchange-rate history for charts; kept past its day as a fallback, until a newer one replaces it
+- `pt_fx_rates` — last loaded exchange rates with their time
 - `yfund_{ticker}` — fundamentals cache for Targets and Ratings (4-hour TTL)
 - `yearn_{ticker}` — earnings cache for Earnings and EPS (12-hour TTL)
 
@@ -1246,10 +1248,10 @@ The service worker also handles Web Push: it receives `push` events from the wor
 
 ## Chart Data Pipeline
 
-- **Data:** historical daily closes fetched via the `/api/history` endpoint. For multi-currency portfolios, FX history is fetched for each non-base currency and applied per day.
+- **Data:** historical daily closes fetched via the `/api/history` endpoint. For multi-currency portfolios, FX history is fetched for each non-base currency and applied per day; a day without a rate is left out. If the rates can't be loaded, the chart uses the last saved history, with days after it at its last rate, and a yellow line under the chart gives that date.
 - **Range intervals:** 1D uses `interval=5m` (~78 intraday points); all other ranges use `interval=1d`. 1D is blocked in PORTFOLIO mode and in the Summary chart — it only works in POSITIONS mode for individual portfolios and watchlists.
 - **Spike prevention:** missing trading days (holidays, exchange closures) are forward-filled per ticker. Only dates where all tickers have data are plotted.
-- **Short price history:** a total line starts where the shortest price history does. When that is later than the period asked for, a red notice names the ticker; tapping it lists every ticker whose history doesn't cover the period, with the date its prices begin. The same notice explains "Not enough data" when a ticker's prices didn't load at all.
+- **Short price history:** a total line starts where the shortest price history does. When that is later than the period asked for, a red notice names the ticker; tapping it lists every ticker whose history doesn't cover the period, with the date its prices begin. An exchange rate counts as one more history. The same notice explains "Not enough data", and lines missing from a chart by portfolio or group, when prices or rates didn't load at all.
 - **Caching:** historical data is cached in localStorage per ticker+range with a daily TTL. 1D data is never cached (always fetched fresh). Stale entries are purged automatically on each new cache write. Repeated chart opens within the same day make zero network requests. The positions chart shares the same cache as the portfolio chart.
 - **Today's point:** after loading history, a current-price point is appended if the last history entry doesn't match the latest price timestamp. This keeps the chart up to date even when Yahoo delays adding the current session to the history feed (common for European instruments). The timestamp comes from `regularMarketTime` returned by the worker.
 - **Force reload:** the ↻ button at the end of the chart legend clears the history cache for the current tickers and range, refreshes all position prices, then redraws the chart.

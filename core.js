@@ -660,6 +660,11 @@ function f2(n) {
   if (n === null || n === undefined || isNaN(n)) return '&mdash;';
   return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+// An amount with its symbol, a bare dash when there is none.
+function fMoney(sym, n) {
+  if (n === null || n === undefined || isNaN(n)) return '&mdash;';
+  return sym + f2(n);
+}
 function fSign(n) {
   if (n === null || n === undefined || isNaN(n)) return '&mdash;';
   return (n >= 0 ? '+' : '') + f2(n);
@@ -864,6 +869,9 @@ function renameTickerEverywhere(oldT, newT, current) {
 }
 
 // ── Network primitives ──────────────────────────────────────────
+// Resolves to the rate, to the last one this device saw when it can't be loaded
+// (marked failed, so the view says how old it is), or to null if there never
+// was one. The cache outlives the session for that.
 function fetchFxRate(baseUrl, token, ticker) {
   var now = Date.now();
   var cached = fxRateCache[ticker];
@@ -872,15 +880,32 @@ function fetchFxRate(baseUrl, token, ticker) {
   }
   // Return existing in-flight promise if one exists
   if (fxRateInflight[ticker]) return fxRateInflight[ticker];
+  function lastKnown() {
+    delete fxRateInflight[ticker];
+    var last = fxRateCache[ticker];
+    if (!last) return null;
+    last.failed = true;
+    return last.rate;
+  }
   var url = baseUrl + '/api/quote?ticker=' + encodeURIComponent(ticker);
   var opts = token ? { headers: { 'X-API-Token': token } } : {};
-  var p = fetch(url, opts).then(function(r) { return r.json(); }).then(function(d) {
+  var p = fetchWithTimeout(url, opts, 10000).then(function(d) {
+    if (!d || !d.price) return lastKnown();
     delete fxRateInflight[ticker];
-    if (d.price) fxRateCache[ticker] = { rate: d.price, ts: Date.now() };
-    return d.price || null;
-  }).catch(function() { delete fxRateInflight[ticker]; return null; });
+    fxRateCache[ticker] = { rate: d.price, ts: Date.now() };
+    saveFxRatesLS();
+    return d.price;
+  }).catch(lastKnown);
   fxRateInflight[ticker] = p;
   return p;
+}
+function loadFxRatesLS() {
+  try { return JSON.parse(localStorage.getItem('pt_fx_rates') || '{}') || {}; } catch(e) { return {}; }
+}
+function saveFxRatesLS() {
+  var out = {};
+  Object.keys(fxRateCache).forEach(function(t) { out[t] = { rate: fxRateCache[t].rate, ts: fxRateCache[t].ts }; });
+  try { localStorage.setItem('pt_fx_rates', JSON.stringify(out)); } catch(e) {}
 }
 // Fetch ISIN for a ticker via the worker's /api/isin endpoint. Currently the
 // worker returns { isin: null } for everything — no free provider supplies
@@ -1053,6 +1078,17 @@ function aggregatePositions(posns, byBroker) {
   });
   return result;
 }
+// Rate from a currency into a view's base, from the map the view fetched (keyed
+// 'EUR' or 'EURUSD'). NaN when it didn't load: everything built on it then shows
+// a dash (the formatters turn NaN into one) instead of a figure converted at 1.
+function rateTo(map, code, baseCode) {
+  return code === baseCode ? 1 : (map[code + baseCode] || map[code] || NaN);
+}
+function usdRate(rates, code) { return rateTo(rates, code, 'USD'); }
+// Rate between two currencies; the same one needs no rate at all.
+function rateBetween(rates, from, to) {
+  return from === to ? 1 : usdRate(rates, from) / usdRate(rates, to);
+}
 // Shared USD market-total accumulator: sums a position array into USD close/
 // current values using the same price logic as the per-portfolio summary
 // (sold freezes at sellPrice; closeMode/currentMode pick close/current price).
@@ -1064,7 +1100,7 @@ function computeUsdMarketTotal(posns, fxRates) {
     var pcur = getPositionCurrent(pos);
     if (pcur == null || !(pos.qty > 0)) return;
     var pc = getPositionCurrencyCode(pos);
-    var rateToUSD = pc === 'USD' ? 1 : (fxRates[pc] || fxRates[pc + 'USD'] || 1);
+    var rateToUSD = usdRate(fxRates, pc);
     var closePrice = pos.sold ? pcur : (HIST_MODES.indexOf(closeMode) !== -1 ? (getHistoricalClose(pos.ticker, closeMode) || getPositionRegularMarketPrice(pos) || pcur) : (closeMode === 'prev' ? (getPositionPreviousClose(pos) || getPositionRegularMarketPrice(pos) || pcur) : (getPositionRegularMarketPrice(pos) || pcur)));
     var curPrice = pos.sold ? pcur : (currentMode === 'reg' ? (getPositionRegularMarketPrice(pos) || pcur) : pcur);
     closeUSD += pos.qty * closePrice * rateToUSD;
@@ -1117,6 +1153,8 @@ function getSortedForRender(srcPositions) {
     return sortDir * (va > vb ? 1 : va < vb ? -1 : 0);
   });
 }
+// A value to sort by: one without its exchange rate ranks as the smallest.
+function sortNum(v) { return isNaN(v) ? -Infinity : v; }
 // Sorted by value in the base currency, which is what the weight column is
 // computed from. Comparing native-currency figures would order the table by
 // numbers that match no column: ₪4800 would outrank $2085 despite being the
@@ -1128,8 +1166,7 @@ function getWeightSorted(items, totVal, fxMap, baseCode) {
     if (cur === null || !(p.qty > 0)) return -Infinity;
     var native = p.qty * cur;
     if (!fxMap || !baseCode) return native;
-    var pc = getPositionCurrencyCode(p);
-    return pc !== baseCode ? native * (fxMap[pc + baseCode] || 1) : native;
+    return sortNum(native * rateTo(fxMap, getPositionCurrencyCode(p), baseCode));
   }
   return items.slice().sort(function(a, b) {
     if (weightSort.key === 'ticker') {
@@ -1268,6 +1305,45 @@ function chartCacheSet(ticker, range, points) {
     }
     toDelete.forEach(function(k) { localStorage.removeItem(k); });
     localStorage.setItem(chartCacheKey(ticker, range), JSON.stringify({ date: today, points: points }));
+  } catch(e) {}
+}
+
+// ── Exchange-rate history (localStorage, kept until replaced) ────
+// Unlike a ticker's prices it isn't dropped the next day: when the rates can't
+// be loaded, a chart runs on the last ones saved. Any daily history that
+// reaches back far enough serves a shorter period.
+var FX_HIST_RANGES = ['5d', '1mo', '3mo', '6mo', '1y', '5y'];
+function fxHistKey(ticker, range) { return 'fx_hist_' + ticker + '_' + range; }
+function fxHistRead(ticker, range) {
+  try {
+    var e = JSON.parse(localStorage.getItem(fxHistKey(ticker, range)) || 'null');
+    return e && e.points && e.points.length ? e : null;
+  } catch(e2) { return null; }
+}
+// Today's copy for the period or a longer one, or null.
+function fxHistToday(ticker, range) {
+  var today = new Date().toISOString().slice(0, 10);
+  for (var i = FX_HIST_RANGES.indexOf(range); i >= 0 && i < FX_HIST_RANGES.length; i++) {
+    var e = fxHistRead(ticker, FX_HIST_RANGES[i]);
+    if (e && e.date === today) return e.points;
+  }
+  return null;
+}
+// Everything saved for the pair, joined by day; the later copy wins.
+function fxHistLast(ticker) {
+  var byDay = {};
+  FX_HIST_RANGES.map(function(r) { return fxHistRead(ticker, r); })
+    .filter(function(e) { return e; })
+    .sort(function(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; })
+    .forEach(function(e) { e.points.forEach(function(pt) { byDay[dateKey(pt.t)] = pt; }); });
+  var points = Object.keys(byDay).sort().map(function(d) { return byDay[d]; });
+  return points.length ? points : null;
+}
+function fxHistSave(ticker, range, points) {
+  try {
+    localStorage.setItem(fxHistKey(ticker, range), JSON.stringify({ date: new Date().toISOString().slice(0, 10), points: points }));
+    // A shorter copy has nothing this one doesn't.
+    FX_HIST_RANGES.slice(0, FX_HIST_RANGES.indexOf(range)).forEach(function(r) { localStorage.removeItem(fxHistKey(ticker, r)); });
   } catch(e) {}
 }
 

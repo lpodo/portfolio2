@@ -466,7 +466,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.6.21';
+var APP_VERSION = 'v1.6.25';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -827,7 +827,7 @@ function weightDetailFootHtml(sym, val, weight) {
   return '<tr style="border-top:2px solid var(--border);font-weight:bold;color:var(--bright)">'
     + '<td style="text-align:left;white-space:nowrap;padding:6px 4px">TOTAL</td>'
     + '<td></td>'
-    + '<td style="padding:6px 4px;white-space:nowrap">' + sym + f2(val) + '</td>'
+    + '<td style="padding:6px 4px;white-space:nowrap">' + fMoney(sym, val) + '</td>'
     + '<td style="padding:6px 4px;white-space:nowrap">' + fPctNoSign(weight) + '</td>'
     + '<td></td>'
     + '</tr>';
@@ -889,8 +889,9 @@ var editingBondPosId = null;
 var expandedBondPosId = null;
 var editingDepPosId = null;
 var editingBondDbId = null;
-// In-memory FX rate cache (TTL: 5 minutes) with in-flight deduplication
-var fxRateCache = {}; // { 'EURUSD=X': { rate: 1.17, ts: 1234567890 } }
+// FX rate cache (TTL: 5 minutes) with in-flight deduplication. Kept between
+// sessions: an expired rate stands in when a new one can't be loaded.
+var fxRateCache = loadFxRatesLS(); // { 'EURUSD=X': { rate: 1.17, ts: 1234567890 } }
 var fxRateInflight = {}; // { 'EURUSD=X': Promise }
 var FX_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
@@ -4221,14 +4222,14 @@ function renderAddBrokerSlot() {
 // Bond decomposition formatting helpers. Used in expanded rows, totals bars, summary.
 // Zero values (|v| < 0.005) render as dim em-dash for visual cleanliness.
 function fmtBondBody(v, currSym) {
-  if (Math.abs(v) < 0.005) return '<span style="color:var(--dim)">&mdash;</span>';
+  if (isNaN(v) || Math.abs(v) < 0.005) return '<span style="color:var(--dim)">&mdash;</span>';
   var c = v >= 0 ? 'pos' : 'neg';
   var s = v >= 0 ? '+' : '-';
   return '<span class="' + c + '">' + s + currSym + f2(Math.abs(v)) + '</span>';
 }
 // Coupon income is never negative, so it carries no sign — just the colour.
 function fmtBondCoupon(v, currSym) {
-  if (Math.abs(v) < 0.005) return '<span style="color:var(--dim)">&mdash;</span>';
+  if (isNaN(v) || Math.abs(v) < 0.005) return '<span style="color:var(--dim)">&mdash;</span>';
   return '<span class="pos">' + currSym + f2(v) + '</span>';
 }
 
@@ -6832,16 +6833,50 @@ function resetCustomizeIcons() {
   if (typeof render === 'function') render();
 }
 // Renders a USD totals-bar (AT CLOSE / CURRENT / Δ / Δ%) from a USD total.
+// What a view has to say about its exchange rates: which never loaded, so that
+// what needs them shows a dash, and which are the last known ones, with their
+// time. Pairs loaded together share one mention.
+function missingRates(codes, rates, baseCode) {
+  return codes.filter(function(c) { return isNaN(rateTo(rates, c, baseCode)); })
+    .map(function(c) { return c + '/' + baseCode; });
+}
+function staleRatesText(codes, baseCode) {
+  return datedPairsText(codes.filter(function(c) {
+    var e = c !== baseCode && fxRateCache[c + baseCode + '=X'];
+    return e && e.failed;
+  }).map(function(c) {
+    var d = new Date(fxRateCache[c + baseCode + '=X'].ts);
+    return { pair: c + '/' + baseCode, when: pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) };
+  }));
+}
+// [{ pair, when }] → 'EUR/USD, GBP/USD rates as of 28/12/2026 21:40'
+function datedPairsText(items) {
+  var byWhen = {};
+  items.forEach(function(it) { (byWhen[it.when] = byWhen[it.when] || []).push(it.pair); });
+  return Object.keys(byWhen).map(function(w) {
+    return byWhen[w].join(', ') + (byWhen[w].length > 1 ? ' rates' : ' rate') + ' as of ' + w;
+  }).join('; ');
+}
+function rateNoteHtml(text, color) {
+  return text ? '<div style="font-size:10px;color:' + color + ';letter-spacing:1px;padding:8px 0;text-align:center">' + escHtml(text) + '</div>' : '';
+}
+var STALE_RATE_COLOR = '#f6c15b';
+function ratesNoticeHtml(codes, rates, baseCode) {
+  baseCode = baseCode || 'USD';
+  var missing = missingRates(codes, rates, baseCode);
+  return rateNoteHtml(missing.length ? 'No exchange rate for ' + missing.join(', ') : '', 'var(--red)')
+    + rateNoteHtml(staleRatesText(codes, baseCode), STALE_RATE_COLOR);
+}
 function usdMarketTotalsBar(tot) {
   if (!tot.hasAny) return '';
   var d = tot.currentUSD - tot.closeUSD;
   var dPct = tot.closeUSD > 0 ? d / tot.closeUSD * 100 : null;
-  var cls = d >= 0 ? 'pos' : 'neg';
+  var c = cls(d);
   return '<div class="totals-bar">'
-    + '<div class="total-block"><div class="total-label">AT CLOSE</div><div class="total-value" style="color:var(--bright)">$' + f2(tot.closeUSD) + '</div></div>'
-    + '<div class="total-block"><div class="total-label">CURRENT</div><div class="total-value" style="color:var(--bright)">$' + f2(tot.currentUSD) + '</div></div>'
-    + '<div class="total-block"><div class="total-label">&#916;</div><div class="total-value ' + cls + '">' + fSign(d) + '</div></div>'
-    + '<div class="total-block"><div class="total-label">&#916;%</div><div class="total-value ' + cls + '">' + (dPct !== null ? fSign(dPct) + '%' : '—') + '</div></div>'
+    + '<div class="total-block"><div class="total-label">AT CLOSE</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', tot.closeUSD) + '</div></div>'
+    + '<div class="total-block"><div class="total-label">CURRENT</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', tot.currentUSD) + '</div></div>'
+    + '<div class="total-block"><div class="total-label">&#916;</div><div class="total-value ' + c + '">' + fSign(d) + '</div></div>'
+    + '<div class="total-block"><div class="total-label">&#916;%</div><div class="total-value ' + c + '">' + (dPct !== null ? fSign(dPct) + '%' : '—') + '</div></div>'
     + '</div>';
 }
 
@@ -6867,12 +6902,11 @@ function computeSummaryMarketRows(smPids, fxRates) {
       var pcur = getPositionCurrent(pos);
       if (pcur != null && pos.qty > 0) {
         var pc = getPositionCurrencyCode(pos, base);
-        var rateToUSD = pc === 'USD' ? 1 : (fxRates[pc] || fxRates[pc + 'USD'] || 1);
-        var rateBaseToUSD = base === 'USD' ? 1 : (fxRates[base] || fxRates[base + 'USD'] || 1);
+        var rateToUSD = usdRate(fxRates, pc), rateToBase = rateBetween(fxRates, pc, base);
         var closePrice = pos.sold ? pcur : (HIST_MODES.indexOf(closeMode) !== -1 ? (getHistoricalClose(pos.ticker, closeMode) || getPositionRegularMarketPrice(pos) || pcur) : (closeMode === 'prev' ? (getPositionPreviousClose(pos) || getPositionRegularMarketPrice(pos) || pcur) : (getPositionRegularMarketPrice(pos) || pcur)));
         var curPrice = pos.sold ? pcur : (currentMode === 'reg' ? (getPositionRegularMarketPrice(pos) || pcur) : pcur);
-        var posClose = pos.qty * closePrice * rateToUSD / rateBaseToUSD;
-        var posCurrent = pos.qty * curPrice * rateToUSD / rateBaseToUSD;
+        var posClose = pos.qty * closePrice * rateToBase;
+        var posCurrent = pos.qty * curPrice * rateToBase;
         closeVal += posClose;
         currentVal += posCurrent;
         closeUSD += pos.qty * closePrice * rateToUSD;
@@ -6893,13 +6927,13 @@ function computeSummaryMarketRows(smPids, fxRates) {
     }
     var delta = currentVal - closeVal;
     var deltaPct = closeVal > 0 ? delta / closeVal * 100 : null;
-    var dClass = delta >= 0 ? 'pos' : 'neg';
+    var dClass = cls(delta);
     totCloseUSD += closeUSD; totCurrentUSD += currentUSD; hasAny = true;
     rows += '<tr>'
       + '<td style="text-align:left;white-space:nowrap;cursor:pointer" onclick="switchPortfolio(&apos;' + pid + '&apos;)">' + p.name + '</td>'
       + stalePortfolioColHtml(pid)
-      + '<td>' + baseSym2 + f2(closeVal) + '</td>'
-      + '<td>' + baseSym2 + f2(currentVal) + '</td>'
+      + '<td>' + fMoney(baseSym2, closeVal) + '</td>'
+      + '<td>' + fMoney(baseSym2, currentVal) + '</td>'
       + '<td class="' + dClass + '">' + fSign(delta) + '</td>'
       + '<td class="' + dClass + '">' + (deltaPct !== null ? fSign(deltaPct) + '%' : '—') + '</td>'
       + '</tr>';
@@ -6919,8 +6953,7 @@ function buildMarketTotals(fxMap, baseCode, baseSym, srcArr) {
     if (pcur != null && p.qty > 0) {
       var closeVal = p.sold ? pcur : (HIST_MODES.indexOf(closeMode) !== -1 ? (getHistoricalClose(p.ticker, closeMode) || getPositionRegularMarketPrice(p) || pcur) : (closeMode === 'prev' ? (getPositionPreviousClose(p) || getPositionRegularMarketPrice(p) || pcur) : (getPositionRegularMarketPrice(p) || pcur)));
       var curVal   = p.sold ? pcur : (currentMode === 'reg' ? (getPositionRegularMarketPrice(p) || pcur) : pcur);
-      var pc = getPositionCurrencyCode(p);
-      var rate = pc !== baseCode ? (fxMap[pc + baseCode] || fxMap[pc] || 1) : 1;
+      var rate = rateTo(fxMap, getPositionCurrencyCode(p), baseCode);
       mktTotClose   += p.qty * closeVal * rate;
       mktTotCurrent += p.qty * curVal   * rate;
       mktHasAny = true;
@@ -6929,10 +6962,10 @@ function buildMarketTotals(fxMap, baseCode, baseSym, srcArr) {
   if (!mktHasAny) return '';
   var mktDelta = mktTotCurrent - mktTotClose;
   var mktDeltaPct = mktTotClose > 0 ? mktDelta / mktTotClose * 100 : null;
-  var mktClass = mktDelta >= 0 ? 'pos' : 'neg';
+  var mktClass = cls(mktDelta);
   return '<div class="totals-bar">'
-    + '<div class="total-block"><div class="total-label">AT CLOSE</div><div class="total-value" style="color:var(--bright)">' + baseSym + f2(mktTotClose) + '</div></div>'
-    + '<div class="total-block"><div class="total-label">CURRENT</div><div class="total-value" style="color:var(--bright)">' + baseSym + f2(mktTotCurrent) + '</div></div>'
+    + '<div class="total-block"><div class="total-label">AT CLOSE</div><div class="total-value" style="color:var(--bright)">' + fMoney(baseSym, mktTotClose) + '</div></div>'
+    + '<div class="total-block"><div class="total-label">CURRENT</div><div class="total-value" style="color:var(--bright)">' + fMoney(baseSym, mktTotCurrent) + '</div></div>'
     + '<div class="total-block"><div class="total-label">&#916;</div><div class="total-value ' + mktClass + '">' + fSign(mktDelta) + '</div></div>'
     + '<div class="total-block"><div class="total-label">&#916;%</div><div class="total-value ' + mktClass + '">' + (mktDeltaPct !== null ? fSign(mktDeltaPct) + '%' : '—') + '</div></div>'
     + '</div>';
@@ -8157,7 +8190,9 @@ function buildMoversView(area, opts) {
         allPos[allPos.indexOf(seen[pos.ticker])] = pos;
         seen[pos.ticker] = pos;
       }
-      if (!pos.sold) allPosFull.push(pos); // the total covers held lots only
+      if (pos.sold) return;
+      allPosFull.push(pos); // the total covers held lots only
+      if (!(pos.qty > 0)) return;
       var pc = getPositionCurrencyCode(pos);
       if (pc !== 'USD' && bmvNonUSD.indexOf(pc) === -1) bmvNonUSD.push(pc);
     });
@@ -8220,6 +8255,7 @@ function buildMoversView(area, opts) {
       + '</tr></thead>'
       + '<tbody>' + rows + '</tbody>'
       + '</table></div>'
+      + ratesNoticeHtml(bmvNonUSD, fxRates)
       + usdMarketTotalsBar(computeUsdMarketTotal(allPosFull, fxRates));
   }
 
@@ -8347,16 +8383,15 @@ function showAnalyticsDetail(rubric, value) {
   group.forEach(function(p) {
     var pcur = getPositionCurrent(p);
     if (pcur == null || p.qty <= 0) return;
-    var pc = getPositionCurrencyCode(p);
-    var rate = pc === baseCode ? 1 : (fxMap[pc + baseCode] || fxMap[pc] || 1);
+    var rate = rateTo(fxMap, getPositionCurrencyCode(p), baseCode);
     totVal  += p.qty * pcur * rate;
     totCost += p.qty * p.entry   * rate;
     totPnL  += p.qty * (pcur - p.entry) * rate;
   });
   var totPct = totCost > 0 ? (totPnL / totCost) * 100 : null;
-  var pnlClass = totPnL >= 0 ? 'pos' : 'neg';
+  var pnlClass = cls(totPnL);
   var totalsHtml = '<div class="totals-bar">'
-    + '<div class="total-block"><div class="total-label">VALUE</div><div class="total-value" style="color:var(--bright)">' + baseSym + f2(totVal) + '</div></div>'
+    + '<div class="total-block"><div class="total-label">VALUE</div><div class="total-value" style="color:var(--bright)">' + fMoney(baseSym, totVal) + '</div></div>'
     + '<div class="total-block"><div class="total-label">P&amp;L</div><div class="total-value ' + pnlClass + '">' + fSign(totPnL) + '</div></div>'
     + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + pnlClass + '">' + (totPct !== null ? fPct(totPct) : '—') + '</div></div>'
     + '</div>';
@@ -8456,8 +8491,7 @@ function buildAnalyticsView(posns, baseSym, baseCode, fxMap, isSummary) {
     groups[key].forEach(function(p) {
       var pcur = getPositionCurrent(p);
       if (pcur == null || p.qty <= 0) return;
-      var pc = getPositionCurrencyCode(p);
-      var rate = pc === baseCode ? 1 : (fxMap[pc + baseCode] || fxMap[pc] || 1);
+      var rate = rateTo(fxMap, getPositionCurrencyCode(p), baseCode);
       valBase  += p.qty * pcur * rate;
       costBase += p.qty * p.entry   * rate;
       valNative  += p.qty * pcur;
@@ -8473,7 +8507,8 @@ function buildAnalyticsView(posns, baseSym, baseCode, fxMap, isSummary) {
   var keys = Object.keys(groupStats).sort(function(a, b) {
     if (a === 'Other') return 1;
     if (b === 'Other') return -1;
-    return groupStats[b].valBase - groupStats[a].valBase;
+    var va = sortNum(groupStats[a].valBase), vb = sortNum(groupStats[b].valBase);
+    return va < vb ? 1 : va > vb ? -1 : 0;
   });
 
   var headerHtml = analyticsHeader(breakdown, subview, isRealized);
@@ -8488,7 +8523,13 @@ function buildAnalyticsView(posns, baseSym, baseCode, fxMap, isSummary) {
     contentHtml = analyticsWeightsContent(keys, groupStats, breakdown, baseSym, grandVal);
   }
 
-  return headerHtml + contentHtml;
+  // The chart names its own missing rates; the detail window shares this view's.
+  var codes = [];
+  posns.forEach(function(p) {
+    var pc = getPositionCurrencyCode(p);
+    if (p.qty > 0 && codes.indexOf(pc) === -1) codes.push(pc);
+  });
+  return headerHtml + (subview === 'chart' ? '' : ratesNoticeHtml(codes, fxMap, baseCode)) + contentHtml;
 }
 
 // Two dropdowns: rubric on the left (CATEGORY/REGION/SECTOR/CURRENCY/BROKER),
@@ -8535,16 +8576,16 @@ function analyticsHeader(breakdown, subview, isRealized) {
 // Existing "weights" view, extracted from old buildAnalyticsView. Renders
 // the rubric column + VALUE + WEIGHT% + horizontal bar.
 function analyticsWeightsContent(keys, groupStats, breakdown, baseSym, grandTotal) {
-  var maxVal = keys.length ? Math.max.apply(null, keys.map(function(k) { return groupStats[k].valBase; })) : 1;
+  var maxVal = Math.max.apply(null, keys.map(function(k) { return sortNum(groupStats[k].valBase); }));
   var rows = keys.map(function(key) {
     var val = groupStats[key].valBase;
-    var pct = grandTotal > 0 ? val / grandTotal * 100 : 0;
-    var barW = maxVal > 0 ? Math.round(val / maxVal * 100) : 0;
+    var pct = grandTotal !== 0 ? val / grandTotal * 100 : 0;
+    var barW = maxVal > 0 && val > 0 ? Math.round(val / maxVal * 100) : 0;
     var keyEsc = key.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     return '<tr>'
       + '<td onclick="showAnalyticsDetail(\'' + breakdown + '\',\'' + keyEsc + '\')" style="text-align:left;padding:7px 4px;white-space:nowrap;cursor:pointer">' + formatRubricKey(key) + '</td>'
-      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap">' + baseSym + f2(val) + '</td>'
-      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap;color:var(--dim)">' + pct.toFixed(1) + '%</td>'
+      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap">' + fMoney(baseSym, val) + '</td>'
+      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap;color:var(--dim)">' + (isNaN(pct) ? '&mdash;' : pct.toFixed(1) + '%') + '</td>'
       + '<td style="padding:7px 8px;width:40%;min-width:80px">'
         + '<div style="background:var(--border);border-radius:2px;height:8px;width:100%">'
           + '<div style="background:var(--green);border-radius:2px;height:8px;width:' + barW + '%"></div>'
@@ -8562,7 +8603,7 @@ function analyticsWeightsContent(keys, groupStats, breakdown, baseSym, grandTota
     + '</tr></thead>'
     + '<tbody>' + rows + '</tbody>'
     + '</table></div>'
-    + '<div class="totals-bar"><div class="total-block"><div class="total-label">TOTAL</div><div class="total-value" style="color:var(--bright)">' + baseSym + f2(grandTotal) + '</div></div></div>';
+    + '<div class="totals-bar"><div class="total-block"><div class="total-label">TOTAL</div><div class="total-value" style="color:var(--bright)">' + fMoney(baseSym, grandTotal) + '</div></div></div>';
 }
 
 // P&L view: per-group VALUE / P&L / RETURN, totals in baseCode (USD).
@@ -8586,11 +8627,11 @@ function analyticsPnLContent(keys, groupStats, breakdown, baseSym, baseCode, gra
     }
     var pnl = rowVal - rowCost;
     var ret = rowCost > 0 ? pnl / rowCost * 100 : null;
-    var c = pnl >= 0 ? 'pos' : 'neg';
+    var c = cls(pnl);
     var keyEsc = key.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     return '<tr>'
       + '<td onclick="showAnalyticsDetail(\'' + breakdown + '\',\'' + keyEsc + '\')" style="text-align:left;padding:7px 4px;white-space:nowrap;cursor:pointer">' + formatRubricKey(key) + '</td>'
-      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap">' + rowSym + f2(rowVal) + '</td>'
+      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap">' + fMoney(rowSym, rowVal) + '</td>'
       + '<td class="' + c + '" style="text-align:right;padding:7px 4px;white-space:nowrap">' + fSign(pnl) + '</td>'
       + '<td class="' + c + '" style="text-align:right;padding:7px 4px;white-space:nowrap">' + (ret !== null ? fPct(ret) : '&mdash;') + '</td>'
       + '</tr>';
@@ -8598,7 +8639,7 @@ function analyticsPnLContent(keys, groupStats, breakdown, baseSym, baseCode, gra
 
   var totPnL = grandVal - grandCost;
   var totRet = grandCost > 0 ? totPnL / grandCost * 100 : null;
-  var totC = totPnL >= 0 ? 'pos' : 'neg';
+  var totC = cls(totPnL);
 
   return '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">'
     + '<thead><tr>'
@@ -8610,7 +8651,7 @@ function analyticsPnLContent(keys, groupStats, breakdown, baseSym, baseCode, gra
     + '<tbody>' + rows + '</tbody>'
     + '</table></div>'
     + '<div class="totals-bar">'
-    + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">' + baseSym + f2(grandVal) + '</div></div>'
+    + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">' + fMoney(baseSym, grandVal) + '</div></div>'
     + '<div class="total-block"><div class="total-label">P&amp;L</div><div class="total-value ' + totC + '">' + fSign(totPnL) + '</div></div>'
     + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + totC + '">' + (totRet !== null ? fPct(totRet) : '&mdash;') + '</div></div>'
     + '</div>';
@@ -8633,8 +8674,7 @@ function analyticsMarketContent(keys, groups, breakdown, baseSym, baseCode, fxMa
       var pcur = getPositionCurrent(p);
       if (pcur == null || p.qty <= 0) return;
       if (!p.sold && allTickers.indexOf(p.ticker) === -1) allTickers.push(p.ticker);
-      var pc = getPositionCurrencyCode(p);
-      var rate = pc === baseCode ? 1 : (fxMap[pc + baseCode] || fxMap[pc] || 1);
+      var rate = rateTo(fxMap, getPositionCurrencyCode(p), baseCode);
       var closePrice = p.sold ? pcur
         : (HIST_MODES.indexOf(closeMode) !== -1
             ? (getHistoricalClose(p.ticker, closeMode) || getPositionRegularMarketPrice(p) || pcur)
@@ -8670,11 +8710,11 @@ function analyticsMarketContent(keys, groups, breakdown, baseSym, baseCode, fxMa
     }
     var delta = rowCurrent - rowClose;
     var deltaPct = rowClose > 0 ? delta / rowClose * 100 : null;
-    var dClass = delta >= 0 ? 'pos' : 'neg';
+    var dClass = cls(delta);
     return '<tr>'
       + '<td onclick="showAnalyticsDetail(\'' + breakdown + '\',\'' + keyEsc + '\')" style="text-align:left;padding:7px 4px;white-space:nowrap;cursor:pointer">' + formatRubricKey(key) + '</td>'
-      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap">' + rowSym + f2(rowClose) + '</td>'
-      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap">' + rowSym + f2(rowCurrent) + '</td>'
+      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap">' + fMoney(rowSym, rowClose) + '</td>'
+      + '<td style="text-align:right;padding:7px 4px;white-space:nowrap">' + fMoney(rowSym, rowCurrent) + '</td>'
       + '<td class="' + dClass + '" style="text-align:right;padding:7px 4px;white-space:nowrap">' + fSign(delta) + '</td>'
       + '<td class="' + dClass + '" style="text-align:right;padding:7px 4px;white-space:nowrap">' + (deltaPct !== null ? fSign(deltaPct) + '%' : '&mdash;') + '</td>'
       + '</tr>';
@@ -8684,7 +8724,7 @@ function analyticsMarketContent(keys, groups, breakdown, baseSym, baseCode, fxMa
 
   var totDelta = totCurrentBase - totCloseBase;
   var totDeltaPct = totCloseBase > 0 ? totDelta / totCloseBase * 100 : null;
-  var tClass = totDelta >= 0 ? 'pos' : 'neg';
+  var tClass = cls(totDelta);
 
   return '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">'
     + '<thead><tr>'
@@ -8697,8 +8737,8 @@ function analyticsMarketContent(keys, groups, breakdown, baseSym, baseCode, fxMa
     + '<tbody>' + rows + '</tbody>'
     + '</table></div>'
     + (hasAny ? '<div class="totals-bar">'
-      + '<div class="total-block"><div class="total-label">AT CLOSE</div><div class="total-value" style="color:var(--bright)">' + baseSym + f2(totCloseBase) + '</div></div>'
-      + '<div class="total-block"><div class="total-label">CURRENT</div><div class="total-value" style="color:var(--bright)">' + baseSym + f2(totCurrentBase) + '</div></div>'
+      + '<div class="total-block"><div class="total-label">AT CLOSE</div><div class="total-value" style="color:var(--bright)">' + fMoney(baseSym, totCloseBase) + '</div></div>'
+      + '<div class="total-block"><div class="total-label">CURRENT</div><div class="total-value" style="color:var(--bright)">' + fMoney(baseSym, totCurrentBase) + '</div></div>'
       + '<div class="total-block"><div class="total-label">&#916;</div><div class="total-value ' + tClass + '">' + fSign(totDelta) + '</div></div>'
       + '<div class="total-block"><div class="total-label">&#916;%</div><div class="total-value ' + tClass + '">' + (totDeltaPct !== null ? fSign(totDeltaPct) + '%' : '&mdash;') + '</div></div>'
       + '</div>' : '');
@@ -8777,14 +8817,7 @@ function loadAnalyticsChartData(range, mode, groups, breakdown, baseSym, baseCod
       .then(function(d) { if (d && d.points) chartCacheSet(t, range, d.points); return { ticker: t, data: d }; })
       .catch(function() { return { ticker: t, data: null }; });
   });
-  var fxPromises = fxCodes.map(function(code) {
-    var fxT = code + 'USD=X';
-    var cached = chartCacheGet(fxT, range);
-    if (cached) return Promise.resolve({ code: code, data: { points: cached } });
-    return fetchWithTimeout(baseUrl + '/api/history?ticker=' + encodeURIComponent(fxT) + '&range=' + range, opts, 12000)
-      .then(function(d) { if (d && d.points) chartCacheSet(fxT, range, d.points); return { code: code, data: d }; })
-      .catch(function() { return { code: code, data: null }; });
-  });
+  var fxPromises = fetchChartRates(fxCodes, 'USD', range, baseUrl, opts);
 
   Promise.all(tickerPromises.concat(fxPromises)).then(function(results) {
     var tickerResults = results.slice(0, uniqueTickers.length);
@@ -8794,12 +8827,6 @@ function loadAnalyticsChartData(range, mode, groups, breakdown, baseSym, baseCod
       if (!tr.data || !tr.data.points) return;
       priceMap[tr.ticker] = {};
       tr.data.points.forEach(function(pt) { priceMap[tr.ticker][dateKey(pt.t)] = pt.c; });
-    });
-    var fxByDate = {};
-    fxResults.forEach(function(fx) {
-      if (!fx.data || !fx.data.points) return;
-      fxByDate[fx.code] = {};
-      fx.data.points.forEach(function(pt) { fxByDate[fx.code][dateKey(pt.t)] = pt.c; });
     });
     var allDatesSet = {};
     tickerResults.forEach(function(tr) {
@@ -8812,10 +8839,7 @@ function loadAnalyticsChartData(range, mode, groups, breakdown, baseSym, baseCod
       var last = null;
       allDates.forEach(function(dk) { if (priceMap[t][dk] != null) last = priceMap[t][dk]; else if (last != null) priceMap[t][dk] = last; });
     });
-    Object.keys(fxByDate).forEach(function(code) {
-      var last = null;
-      allDates.forEach(function(dk) { if (fxByDate[code][dk] != null) last = fxByDate[code][dk]; else if (last != null) fxByDate[code][dk] = last; });
-    });
+    var fxByDate = chartRatesByDate(fxResults, allDates);
 
     if (mode === 'total') {
       // Single line: aggregate USD value across all groups, daily.
@@ -8827,28 +8851,31 @@ function loadAnalyticsChartData(range, mode, groups, breakdown, baseSym, baseCod
             if (p.sold || p.qty <= 0) return;
             if (!priceMap[p.ticker] || priceMap[p.ticker][dk] == null) { complete = false; return; }
             var pc = getPositionCurrencyCode(p, baseCode).toUpperCase();
-            var rate = pc === 'USD' ? 1 : (fxByDate[pc] && fxByDate[pc][dk] ? fxByDate[pc][dk] : 1);
+            var rate = chartRate(fxByDate, pc, 'USD', dk);
+            if (rate == null) { complete = false; return; }
             total += p.qty * priceMap[p.ticker][dk] * rate;
           });
         });
         if (complete) dailyTotal[dk] = { t: allDatesSet[dk], v: total };
       });
       var days = Object.keys(dailyTotal).sort();
-      if (days.length < 2) { el.innerHTML = chartNotEnoughHtml(tickerResults); return; }
-      renderChart(days.map(function(d) { return dailyTotal[d].t; }), days.map(function(d) { return dailyTotal[d].v; }), '$', 'USD', 'ALL ' + breakdown.toUpperCase() + 'S', tickerResults);
+      if (days.length < 2) { el.innerHTML = chartNotEnoughHtml(results, 'USD'); return; }
+      renderChart(days.map(function(d) { return dailyTotal[d].t; }), days.map(function(d) { return dailyTotal[d].v; }), '$', 'USD', 'ALL ' + breakdown.toUpperCase() + 'S', results);
     } else {
       // One line per rubric value, normalized as % from first day.
-      var groupLines = [];
+      var groupLines = [], lineCount = 0;
       groupKeys.forEach(function(key, keyIdx) {
         var grpPos = groups[key].filter(function(p) { return !p.sold && p.qty > 0; });
         if (!grpPos.length) return;
+        lineCount++;
         var daily = {};
         allDates.forEach(function(dk) {
           var total = 0, complete = true;
           grpPos.forEach(function(p) {
             if (!priceMap[p.ticker] || priceMap[p.ticker][dk] == null) { complete = false; return; }
             var pc = getPositionCurrencyCode(p, baseCode).toUpperCase();
-            var rate = pc === 'USD' ? 1 : (fxByDate[pc] && fxByDate[pc][dk] ? fxByDate[pc][dk] : 1);
+            var rate = chartRate(fxByDate, pc, 'USD', dk);
+            if (rate == null) { complete = false; return; }
             total += p.qty * priceMap[p.ticker][dk] * rate;
           });
           if (complete) daily[dk] = total;
@@ -8864,8 +8891,10 @@ function loadAnalyticsChartData(range, mode, groups, breakdown, baseSym, baseCod
           timestamps: days2.map(function(d) { return allDatesSet[d]; })
         });
       });
-      if (!groupLines.length) { el.innerHTML = '<span>Not enough data</span>'; return; }
+      if (!groupLines.length) { el.innerHTML = chartNotEnoughHtml(results, 'USD'); return; }
       renderMultiChart(groupLines);
+      if (groupLines.length < lineCount) addMissingLinesNotice(results);
+      addStaleRatesNotice(results, 'USD');
     }
   });
 }
@@ -8927,12 +8956,9 @@ function getRealizedAllPositions() {
   return out;
 }
 
-// Export across all portfolios. Weight is each ticker's share of the whole,
-// so it needs the total — and, outside USD, exchange rates, which arrive
-// asynchronously. The file is written once those have landed.
-// The bar's export. A pinned set narrows the same union the cross-portfolio
-// views draw from, so it goes through the same path — getMainContextPositions
-// already returns only the set's positions when one is open.
+// A pinned set narrows the same union the cross-portfolio views draw from, so it
+// goes through the same path — getMainContextPositions already returns only the
+// set's positions when one is open.
 function ctxBarExportClick() {
   exportAllPositionsCsv(viewMode === 'realized-main');
 }
@@ -8940,73 +8966,76 @@ function ctxBarExportClick() {
 function exportAllPositionsCsv(realized) {
   var raw = realized ? getRealizedAllPositions() : getMainContextPositions();
   if (!raw.length) { alert('Nothing to export'); return; }
-  // Aggregated the same way the views are: a ticker held in several portfolios
-  // is one line, not one per lot — but a line per broker.
-  var entries = aggregatePositions(raw, true);
+  // Name after the set when one is open, so exports don't all land as the
+  // same filename.
+  var openSet = currentSetId ? getPositionSets(ALL_POSITIONS_CTX).find(function(x) { return x.id === currentSetId; }) : null;
+  writePositionsCsv(raw, 'USD', openSet
+    ? csvFileName(openSet.name)
+    : (realized ? 'all_positions_realized.csv' : 'all_positions_pl.csv'));
+}
 
-  var needed = {};
+function csvFileName(name) { return name.toLowerCase().replace(/\s+/g, '_') + '_pl.csv'; }
+
+// One line per ticker and broker: lots are aggregated the way the views do it.
+// Weight is a share of the whole, so it needs the total — and, outside the base
+// currency, exchange rates, which arrive asynchronously. The file is written
+// once those have landed; without one of them there are no weights.
+function writePositionsCsv(posns, baseCode, fileName) {
+  var entries = aggregatePositions(posns, true);
+  function price(pos) {
+    var cur = getPositionCurrent(pos);
+    return cur === undefined ? null : cur;
+  }
+  var codes = [];
   entries.forEach(function(e) {
     var c = getPositionCurrencyCode(e.pos);
-    if (c && c !== 'USD') needed[c] = true;
+    if (e.pos.qty > 0 && price(e.pos) !== null && c !== baseCode && codes.indexOf(c) === -1) codes.push(c);
   });
-  var codes = Object.keys(needed);
 
   function write(rates) {
+    function value(pos) { return pos.qty > 0 ? pos.qty * price(pos) * rateTo(rates, getPositionCurrencyCode(pos), baseCode) : 0; }
     // Totals first: weight is a share, so every row needs the whole.
-    var totalUSD = 0;
-    entries.forEach(function(e) {
-      var pos = e.pos;
-      var cur = realized ? pos.sellPrice : getPositionCurrent(pos);
-      if (cur === null || cur === undefined) return;
-      var c = getPositionCurrencyCode(pos);
-      totalUSD += pos.qty * cur * (c === 'USD' ? 1 : (rates[c] || 1));
-    });
+    var total = 0;
+    entries.forEach(function(e) { if (price(e.pos) !== null) total += value(e.pos); });
 
     var rows = [['ticker','qty','entry','current','pnl','pnl_pct','weight','broker','category','region','sector','currency']];
     entries.forEach(function(e) {
       var pos = e.pos;
-      var cur = realized ? pos.sellPrice : getPositionCurrent(pos);
-      var c = getPositionCurrencyCode(pos);
-      var rate = c === 'USD' ? 1 : (rates[c] || 1);
-      var pnl = (cur !== null && cur !== undefined && pos.qty > 0) ? ((cur - pos.entry) * pos.qty).toFixed(2) : '';
-      var pnlPct = (cur !== null && cur !== undefined && pos.entry) ? (((cur - pos.entry) / pos.entry) * 100).toFixed(2) + '%' : '';
-      var wt = (cur !== null && cur !== undefined && totalUSD > 0)
-        ? ((pos.qty * cur * rate) / totalUSD * 100).toFixed(2) + '%' : '';
+      var cur = price(pos);
       rows.push([
         pos.ticker,
         pos.qty,
         pos.entry,
-        (cur !== null && cur !== undefined) ? cur : '',
-        pnl,
-        pnlPct,
-        wt,
+        cur !== null ? cur : '',
+        (cur !== null && pos.qty > 0) ? ((cur - pos.entry) * pos.qty).toFixed(2) : '',
+        (cur !== null && pos.entry) ? (((cur - pos.entry) / pos.entry) * 100).toFixed(2) + '%' : '',
+        (cur !== null && total > 0) ? (value(pos) / total * 100).toFixed(2) + '%' : '',
         getPositionBroker(pos) || '',
         getTickerAttr(pos.ticker, 'category') || '',
         getTickerAttr(pos.ticker, 'region') || '',
         getTickerAttr(pos.ticker, 'sector') || '',
-        c
+        getPositionCurrencyCode(pos)
       ]);
     });
 
     var csv = rows.map(function(r) { return r.map(csvCell).join(','); }).join('\n');
-    var blob = new Blob([csv], { type: 'text/csv' });
     var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    // Name after the set when one is open, so exports don't all land as the
-    // same filename.
-    var openSet = currentSetId ? getPositionSets(ALL_POSITIONS_CTX).find(function(x) { return x.id === currentSetId; }) : null;
-    a.download = openSet
-      ? openSet.name.toLowerCase().replace(/\s+/g, '_') + '_pl.csv'
-      : (realized ? 'all_positions_realized.csv' : 'all_positions_pl.csv');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = fileName;
     a.click();
+    var missing = missingRates(codes, rates, baseCode);
+    var stale = staleRatesText(codes, baseCode);
+    if (missing.length) alert('No exchange rate for ' + missing.join(', ') + ' \u2014 the weight column is empty');
+    else if (stale) alert('Weights use the ' + stale);
   }
 
-  if (!codes.length || !getApiKey()) { write({}); return; }
   var rates = {};
-  var base = getApiKey(), tok = getToken();
+  var baseUrl = getApiKey() ? getApiKey().replace(/\/+$/, '') : '';
+  if (!codes.length || !baseUrl) { write(rates); return; }
+  var token = getToken();
   Promise.all(codes.map(function(code) {
-    return fetchFxRate(base, tok, code + 'USD=X').then(function(r) { if (r) rates[code] = r; });
-  })).then(function() { write(rates); }).catch(function() { write(rates); });
+    return fetchFxRate(baseUrl, token, code + baseCode + '=X').then(function(rate) { if (rate) rates[code] = rate; });
+  })).then(function() { write(rates); });
 }
 
 // Quotes a cell when it contains a comma, a quote or a newline, doubling any
@@ -9020,43 +9049,8 @@ function csvCell(v) {
 
 function exportPositionsCsv() {
   var p = currentPortfolio();
-  var live = (p.positions || []).filter(function(pos) { return !pos.sold; });
-  // Weight is a share of the portfolio, so the total comes first. Within one
-  // portfolio the currency is usually uniform, so no rates are needed here.
-  var totalVal = 0;
-  var entries = aggregatePositions(live, true);  // a line per ticker and broker
-  entries.forEach(function(e) {
-    var c = getPositionCurrent(e.pos);
-    if (c !== null && e.pos.qty > 0) totalVal += e.pos.qty * c;
-  });
-  var rows = [['ticker','qty','entry','current','pnl','pnl_pct','weight','broker','category','region','sector','currency']];
-  entries.forEach(function(e) {
-    var pos = e.pos;
-    var pcur = getPositionCurrent(pos);
-    var pnl = (pcur !== null && pos.qty > 0) ? ((pcur - pos.entry) * pos.qty).toFixed(2) : '';
-    var pnlPct = (pcur !== null && pos.entry) ? (((pcur - pos.entry) / pos.entry) * 100).toFixed(2) + '%' : '';
-    var wt = (pcur !== null && totalVal > 0) ? ((pos.qty * pcur) / totalVal * 100).toFixed(2) + '%' : '';
-    rows.push([
-      pos.ticker,
-      pos.qty,
-      pos.entry,
-      pcur !== null ? pcur : '',
-      pnl,
-      pnlPct,
-      wt,
-      getPositionBroker(pos) || '',
-      getTickerAttr(pos.ticker, 'category') || '',
-      getTickerAttr(pos.ticker, 'region') || '',
-      getTickerAttr(pos.ticker, 'sector') || '',
-      getPositionCurrencyCode(pos)
-    ]);
-  });
-  var csv = rows.map(function(r) { return r.map(csvCell).join(','); }).join('\n');
-  var blob = new Blob([csv], { type: 'text/csv' });
-  var a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = (p.name || 'portfolio').toLowerCase().replace(/\s+/g, '_') + '_pl.csv';
-  a.click();
+  writePositionsCsv((p.positions || []).filter(function(pos) { return !pos.sold; }),
+    (p.currencyCode || 'USD').toUpperCase(), csvFileName(p.name || 'portfolio'));
 }
 
 function openPositionCsvImport() {
@@ -9331,17 +9325,7 @@ function loadChartData(range) {
       })
       .catch(function(e) { console.error('history fail', p.ticker, e); return { pos: p, data: null }; });
   });
-  var fxPromises = fxCodes.map(function(code) {
-    var fxTicker = code + baseCode + '=X';
-    var cached = chartCacheGet(fxTicker, range);
-    if (cached) return Promise.resolve({ code: code, data: { points: cached } });
-    return fetchWithTimeout(baseUrl + '/api/history?ticker=' + encodeURIComponent(fxTicker) + '&range=' + range, opts, 12000)
-      .then(function(d) {
-        if (d && d.points) chartCacheSet(fxTicker, range, d.points);
-        return { code: code, data: d };
-      })
-      .catch(function(e) { console.error('fx history fail', code, e); return { code: code, data: null }; });
-  });
+  var fxPromises = fetchChartRates(fxCodes, baseCode, range, baseUrl, opts);
 
   Promise.all(tickerPromises.concat(fxPromises)).then(function(results) {
     var tickerResults = results.slice(0, activePosns.length);
@@ -9352,12 +9336,6 @@ function loadChartData(range) {
       if (el2) el2.innerHTML = '<span style="color:var(--red)">Failed to load data</span>';
       return;
     }
-    var fxByDate = {};
-    fxResults.forEach(function(fx) {
-      if (!fx.data || !fx.data.points) return;
-      fxByDate[fx.code] = {};
-      fx.data.points.forEach(function(pt) { fxByDate[fx.code][dateKey(pt.t)] = pt.c; });
-    });
     // Collect all unique dates across all tickers
     var allDatesSet = {};
     tickerResults.forEach(function(tr) {
@@ -9382,14 +9360,7 @@ function loadChartData(range) {
       return { pos: tr.pos, prices: filled };
     });
 
-    // Build FX map with forward-fill too
-    Object.keys(fxByDate).forEach(function(code) {
-      var lastRate = null;
-      allDates.forEach(function(dk) {
-        if (fxByDate[code][dk] != null) lastRate = fxByDate[code][dk];
-        else if (lastRate != null) fxByDate[code][dk] = lastRate;
-      });
-    });
+    var fxByDate = chartRatesByDate(fxResults, allDates);
 
     // Build daily portfolio value - only dates where ALL tickers have data
     var dailyMap = {};
@@ -9399,8 +9370,8 @@ function loadChartData(range) {
       tickerPriceMaps.forEach(function(tm) {
         if (tm.prices[dk] == null) { complete = false; return; }
         var pc = getPositionCurrencyCode(tm.pos);
-        var rate = 1;
-        if (pc !== baseCode && fxByDate[pc]) rate = fxByDate[pc][dk] || 1;
+        var rate = chartRate(fxByDate, pc, baseCode, dk);
+        if (rate == null) { complete = false; return; }
         total += tm.pos.qty * tm.prices[dk] * rate;
       });
       if (complete) dailyMap[dk] = { t: allDatesSet[dk], v: total };
@@ -9408,13 +9379,13 @@ function loadChartData(range) {
 
     var days = Object.keys(dailyMap).sort();
     if (days.length < 2) {
-      document.getElementById('chartArea').innerHTML = chartNotEnoughHtml(tickerResults);
+      document.getElementById('chartArea').innerHTML = chartNotEnoughHtml(results, baseCode);
       return;
     }
     var values = days.map(function(d) { return dailyMap[d].v; });
     var timestamps = days.map(function(d) { return dailyMap[d].t; });
     var chartLabel = currentPortfolio().name || '';
-    renderChart(timestamps, values, baseSym, baseCode, chartLabel, tickerResults);
+    renderChart(timestamps, values, baseSym, baseCode, chartLabel, results);
   });
 }
 
@@ -9698,17 +9669,18 @@ function chartDateLabel(ts) {
   var d = new Date(ts * 1000);
   return pad2(d.getUTCDate()) + '/' + pad2(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear();
 }
-// results: the loaders' [{ ticker | pos, data }]. Returns [{ ticker, from }],
-// shortest history first; from is null where no prices came at all.
-function chartShortTickers(results) {
+// results: the loaders' [{ ticker | pos | code, data }], a currency's rates being
+// one more history the chart needs. Returns [{ ticker, name, from }], shortest
+// history first; from is null where nothing came at all.
+function chartShortTickers(results, baseCode) {
   var seen = {}, out = [];
   results.forEach(function(r) {
-    var ticker = r.ticker || r.pos.ticker;
+    var ticker = r.code ? r.code + '/' + baseCode : (r.ticker || r.pos.ticker);
     if (seen[ticker]) return;
     seen[ticker] = true;
     var pts = r.data && r.data.points;
     var from = pts && pts.length ? pts[0].t : null;
-    if (from == null || chartStartsLate(from)) out.push({ ticker: ticker, from: from });
+    if (from == null || chartStartsLate(from)) out.push({ ticker: ticker, name: r.code ? 'Exchange rate' : getPositionShortName({ ticker: ticker }), from: from });
   });
   return out.sort(function(a, b) {
     if (a.from == null || b.from == null) return (a.from == null ? 0 : 1) - (b.from == null ? 0 : 1);
@@ -9722,12 +9694,72 @@ function chartShortNoticeHtml(text, items) {
   var names = items.filter(function(it) { return key(it) === key(items[0]); }).map(function(it) { return it.ticker; });
   var shown = names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '');
   return '<div id="chartTruncNotice" onclick="openChartShortWindow()" style="font-size:10px;color:var(--red);letter-spacing:1px;padding:8px 0;text-align:center;cursor:pointer">'
-    + text + ' &mdash; ' + (items[0].from == null ? 'no prices loaded for ' : 'limited by ') + escHtml(shown) + ' &rsaquo;</div>';
+    + text + ' &mdash; ' + (items[0].from == null ? 'no data loaded for ' : 'limited by ') + escHtml(shown) + ' &rsaquo;</div>';
 }
-function chartNotEnoughHtml(results) {
-  var items = chartShortTickers(results);
+function chartNotEnoughHtml(results, baseCode) {
+  var items = chartShortTickers(results, baseCode);
   return items.length ? chartShortNoticeHtml('Not enough data', items) : '<span>Not enough data</span>';
 }
+// BY PORTFOLIO and by group: a line whose data didn't load isn't drawn.
+function addMissingLinesNotice(results) {
+  var el = document.getElementById('chartArea');
+  var items = chartShortTickers(results, 'USD').filter(function(it) { return it.from == null; });
+  if (el && items.length) el.firstElementChild.insertAdjacentHTML('beforeend', chartShortNoticeHtml('Some lines not shown', items));
+}
+
+// ── Exchange rates for the value charts ──────────────────────────────────────
+// Rates that can't be loaded come from the last saved history; asOf is then the
+// time of its last one, which the days after it run on.
+function fetchChartRates(codes, baseCode, range, baseUrl, opts) {
+  return codes.map(function(code) {
+    var fxTicker = code + baseCode + '=X';
+    var cached = fxHistToday(fxTicker, range);
+    if (cached) return Promise.resolve({ code: code, data: { points: cached } });
+    function lastSaved() {
+      var points = fxHistLast(fxTicker);
+      return points ? { code: code, data: { points: points }, asOf: points[points.length - 1].t } : { code: code, data: null };
+    }
+    return fetchWithTimeout(baseUrl + '/api/history?ticker=' + encodeURIComponent(fxTicker) + '&range=' + range, opts, 12000)
+      .then(function(d) {
+        if (!d || !d.points || !d.points.length) return lastSaved();
+        fxHistSave(fxTicker, range, d.points);
+        return { code: code, data: d };
+      })
+      .catch(function(e) { console.error('fx history fail', code, e); return lastSaved(); });
+  });
+}
+// Under a drawn chart: the rates in it that are the last saved ones.
+function addStaleRatesNotice(results, baseCode) {
+  var el = document.getElementById('chartArea');
+  var host = el && el.firstElementChild;
+  if (!host) return;
+  if (host.tagName !== 'DIV') host = el;
+  host.insertAdjacentHTML('beforeend', rateNoteHtml(datedPairsText(results.filter(function(r) { return r.asOf; }).map(function(r) {
+    return { pair: r.code + '/' + baseCode, when: chartDateLabel(r.asOf) };
+  })), STALE_RATE_COLOR));
+}
+// { code: { day: rate } } for the chart's days: each takes the last rate on or
+// before it, whether or not anything traded on the rate's own day.
+function chartRatesByDate(fxResults, allDates) {
+  var out = {};
+  fxResults.forEach(function(fx) {
+    var pts = fx.data && fx.data.points;
+    if (!pts || !pts.length) return;
+    var map = out[fx.code] = {}, i = 0, last = null;
+    allDates.forEach(function(dk) {
+      while (i < pts.length && dateKey(pts[i].t) <= dk) last = pts[i++].c;
+      if (last != null) map[dk] = last;
+    });
+  });
+  return out;
+}
+// null when there is no rate for the day: the day is then left out, never
+// counted at 1.
+function chartRate(byDate, code, baseCode, dk) {
+  if (code === baseCode) return 1;
+  return (byDate[code] && byDate[code][dk]) || null;
+}
+
 function openChartShortWindow() {
   if (!_chartShort) return;
   var existing = document.getElementById('chartShortOverlay');
@@ -9742,7 +9774,7 @@ function openChartShortWindow() {
     return '<tr>'
       + '<td style="' + td + ';color:var(--bright)">' + escHtml(it.ticker) + '</td>'
       + '<td style="' + td + ';color:' + (limits ? 'var(--red)' : 'var(--bright)') + '">' + (it.from == null ? 'not loaded' : chartDateLabel(it.from)) + '</td>'
-      + '<td style="' + td + ';font-size:10px;color:var(--dim)">' + escHtml(getPositionShortName({ ticker: it.ticker }) || '') + '</td>'
+      + '<td style="' + td + ';font-size:10px;color:var(--dim)">' + escHtml(it.name || '') + '</td>'
       + '</tr>';
   }).join('');
   var overlay = document.createElement('div');
@@ -9754,7 +9786,7 @@ function openChartShortWindow() {
     + '<div style="flex:1;font-size:9px;color:var(--dim);letter-spacing:2px">SHORT PRICE HISTORY</div>'
     + '<button class="btn-icon" onclick="document.getElementById(\'chartShortOverlay\').remove()" style="font-size:13px;padding:2px 6px">&#10005;</button>'
     + '</div>'
-    + '<div style="max-width:340px;font-size:11px;line-height:1.5;color:var(--dim);margin-bottom:8px">The chart starts on the first day every ticker has a price. The prices of these don&rsquo;t go back to the start of the period:</div>'
+    + '<div style="max-width:340px;font-size:11px;line-height:1.5;color:var(--dim);margin-bottom:8px">The prices of these don&rsquo;t go back to the start of the period:</div>'
     + '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch">'
     + '<table style="width:auto;border-collapse:collapse;font-size:12px">'
     + '<thead><tr>' + th('TICKER') + th('PRICES FROM') + th('NAME') + '</tr></thead><tbody>' + rows + '</tbody></table></div>'
@@ -9825,8 +9857,9 @@ function renderChart(timestamps, values, baseSym, baseCode2, label, results) {
     + '<span>' + deltaLabel + '</span>'
     + '<span onclick="clearChartCacheAndReload()" title="Reload chart data" style="cursor:pointer;font-size:14px;color:var(--dim);line-height:1">&#8635;</span>'
     + '</div>';
-  var short = chartStartsLate(timestamps[0]) ? chartShortTickers(results) : [];
+  var short = chartStartsLate(timestamps[0]) ? chartShortTickers(results, baseCode2).filter(function(it) { return it.from != null; }) : [];
   if (short.length) el.insertAdjacentHTML('beforeend', chartShortNoticeHtml('Period starts ' + chartDateLabel(timestamps[0]), short));
+  addStaleRatesNotice(results, baseCode2);
 }
 
 
@@ -9962,14 +9995,7 @@ function loadSummaryChartData(range, mode) {
       .then(function(d) { if (d && d.points) chartCacheSet(t, range, d.points); return { ticker: t, data: d }; })
       .catch(function() { return { ticker: t, data: null }; });
   });
-  var fxPromises = fxCodes.map(function(code) {
-    var fxT = code + 'USD=X';
-    var cached = chartCacheGet(fxT, range);
-    if (cached) return Promise.resolve({ code: code, data: { points: cached } });
-    return fetchWithTimeout(baseUrl + '/api/history?ticker=' + encodeURIComponent(fxT) + '&range=' + range, opts, 12000)
-      .then(function(d) { if (d && d.points) chartCacheSet(fxT, range, d.points); return { code: code, data: d }; })
-      .catch(function() { return { code: code, data: null }; });
-  });
+  var fxPromises = fetchChartRates(fxCodes, 'USD', range, baseUrl, opts);
 
   Promise.all(tickerPromises.concat(fxPromises)).then(function(results) {
     var tickerResults = results.slice(0, uniqueTickers.length);
@@ -9979,12 +10005,6 @@ function loadSummaryChartData(range, mode) {
       if (!tr.data || !tr.data.points) return;
       priceMap[tr.ticker] = {};
       tr.data.points.forEach(function(pt) { priceMap[tr.ticker][dateKey(pt.t)] = pt.c; });
-    });
-    var fxByDate = {};
-    fxResults.forEach(function(fx) {
-      if (!fx.data || !fx.data.points) return;
-      fxByDate[fx.code] = {};
-      fx.data.points.forEach(function(pt) { fxByDate[fx.code][dateKey(pt.t)] = pt.c; });
     });
     var allDatesSet = {};
     tickerResults.forEach(function(tr) {
@@ -9996,10 +10016,7 @@ function loadSummaryChartData(range, mode) {
       var last = null;
       allDates.forEach(function(dk) { if (priceMap[t][dk] != null) last = priceMap[t][dk]; else if (last != null) priceMap[t][dk] = last; });
     });
-    Object.keys(fxByDate).forEach(function(code) {
-      var last = null;
-      allDates.forEach(function(dk) { if (fxByDate[code][dk] != null) last = fxByDate[code][dk]; else if (last != null) fxByDate[code][dk] = last; });
-    });
+    var fxByDate = chartRatesByDate(fxResults, allDates);
 
     if (mode === 'total') {
       var dailyTotal = {};
@@ -10009,21 +10026,23 @@ function loadSummaryChartData(range, mode) {
           (portfolios[pid].positions || []).filter(function(p) { return !p.sold && p.qty > 0; }).forEach(function(pos) {
             if (!priceMap[pos.ticker] || priceMap[pos.ticker][dk] == null) { complete = false; return; }
             var pc = getPositionCurrencyCode(pos, portfolios[pid].currencyCode).toUpperCase();
-            var rate = pc === 'USD' ? 1 : (fxByDate[pc] && fxByDate[pc][dk] ? fxByDate[pc][dk] : 1);
+            var rate = chartRate(fxByDate, pc, 'USD', dk);
+            if (rate == null) { complete = false; return; }
             total += pos.qty * priceMap[pos.ticker][dk] * rate;
           });
         });
         if (complete) dailyTotal[dk] = { t: allDatesSet[dk], v: total };
       });
       var days = Object.keys(dailyTotal).sort();
-      if (days.length < 2) { document.getElementById('chartArea').innerHTML = chartNotEnoughHtml(tickerResults); return; }
-      renderChart(days.map(function(d) { return dailyTotal[d].t; }), days.map(function(d) { return dailyTotal[d].v; }), '$', 'USD', 'ALL PORTFOLIOS', tickerResults);
+      if (days.length < 2) { document.getElementById('chartArea').innerHTML = chartNotEnoughHtml(results, 'USD'); return; }
+      renderChart(days.map(function(d) { return dailyTotal[d].t; }), days.map(function(d) { return dailyTotal[d].v; }), '$', 'USD', 'ALL PORTFOLIOS', results);
     } else {
-      var portLines = [];
+      var portLines = [], lineCount = 0;
       activePids.forEach(function(pid, pidIdx) {
         var p = portfolios[pid];
         var posns = (p.positions || []).filter(function(pos) { return !pos.sold && pos.qty > 0; });
         if (!posns.length) return;
+        lineCount++;
         var baseCur2 = (p.currencyCode || 'USD').toUpperCase();
         var daily = {};
         allDates.forEach(function(dk) {
@@ -10031,9 +10050,14 @@ function loadSummaryChartData(range, mode) {
           posns.forEach(function(pos) {
             if (!priceMap[pos.ticker] || priceMap[pos.ticker][dk] == null) { complete = false; return; }
             var pc = getPositionCurrencyCode(pos, baseCur2).toUpperCase();
-            var rateToUSD = pc === 'USD' ? 1 : (fxByDate[pc] && fxByDate[pc][dk] ? fxByDate[pc][dk] : 1);
-            var rateBaseToUSD = baseCur2 === 'USD' ? 1 : (fxByDate[baseCur2] && fxByDate[baseCur2][dk] ? fxByDate[baseCur2][dk] : 1);
-            total += pos.qty * priceMap[pos.ticker][dk] * rateToUSD / rateBaseToUSD;
+            // Positions already in the portfolio's own currency need no rate.
+            var rate = 1;
+            if (pc !== baseCur2) {
+              var toUsd = chartRate(fxByDate, pc, 'USD', dk), baseToUsd = chartRate(fxByDate, baseCur2, 'USD', dk);
+              if (toUsd == null || baseToUsd == null) { complete = false; return; }
+              rate = toUsd / baseToUsd;
+            }
+            total += pos.qty * priceMap[pos.ticker][dk] * rate;
           });
           if (complete) daily[dk] = total;
         });
@@ -10044,8 +10068,10 @@ function loadSummaryChartData(range, mode) {
           values: days2.map(function(d) { return (daily[d] / base - 1) * 100; }),
           timestamps: days2.map(function(d) { return allDatesSet[d]; }) });
       });
-      if (!portLines.length) { document.getElementById('chartArea').innerHTML = '<span>Not enough data</span>'; return; }
+      if (!portLines.length) { document.getElementById('chartArea').innerHTML = chartNotEnoughHtml(results, 'USD'); return; }
       renderMultiChart(portLines);
+      if (portLines.length < lineCount) addMissingLinesNotice(results);
+      addStaleRatesNotice(results, 'USD');
     }
   });
 }
@@ -10744,7 +10770,7 @@ function render() {
   var posFxNeeded = [];
   tPosns.forEach(function(p) {
     var pc = getPositionCurrencyCode(p);
-    if (getPositionCurrent(p) != null && pc !== baseCode && posFxNeeded.indexOf(pc) === -1) posFxNeeded.push(pc);
+    if (getPositionCurrent(p) != null && p.qty > 0 && pc !== baseCode && posFxNeeded.indexOf(pc) === -1) posFxNeeded.push(pc);
   });
 
   // In a live context sold lots are totalled apart from the open ones, as in a
@@ -10762,9 +10788,8 @@ function render() {
     tPosns.forEach(function(p) {
       var pcur = getPositionCurrent(p);
       if (pcur !== null && pcur !== undefined) {
-        var rate = 1;
-        var pc = getPositionCurrencyCode(p);
-        if (pc !== baseCode) rate = fxMap[pc + baseCode] || fxMap[pc] || 1;
+        // A watch-only lot is worth nothing, whatever its currency's rate.
+        var rate = p.qty > 0 ? rateTo(fxMap, getPositionCurrencyCode(p), baseCode) : 0;
         var a = (splitClosedTotals && p.sold) ? t.closed : t.active;
         a.cost += p.qty * p.entry * rate;
         a.val += p.qty * pcur * rate;
@@ -10777,9 +10802,9 @@ function render() {
   function totalsBarHtml(a, label, dim) {
     var pnl = a.val - a.cost;
     var pct = a.cost ? (pnl / a.cost) * 100 : null;
-    var c = pnl >= 0 ? 'pos' : 'neg';
+    var c = cls(pnl);
     return '<div class="totals-bar"' + (dim ? ' style="opacity:0.6"' : '') + '>'
-      + '<div class="total-block"><div class="total-label">' + label + '</div><div class="total-value" style="color:var(--bright)">' + baseSym + f2(a.val) + '</div></div>'
+      + '<div class="total-block"><div class="total-label">' + label + '</div><div class="total-value" style="color:var(--bright)">' + fMoney(baseSym, a.val) + '</div></div>'
       + '<div class="total-block"><div class="total-label">P&amp;L</div><div class="total-value ' + c + '">' + fSign(pnl) + '</div></div>'
       + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + c + '">' + fPct(pct) + '</div></div>'
       + '</div>';
@@ -10787,7 +10812,8 @@ function render() {
 
   function renderTotals(fxMap) {
     var t = buildTotals(fxMap);
-    return (t.active.has ? totalsBarHtml(t.active, 'VALUE', false) : '')
+    return ratesNoticeHtml(posFxNeeded, fxMap, baseCode)
+      + (t.active.has ? totalsBarHtml(t.active, 'VALUE', false) : '')
       + (t.closed.has ? totalsBarHtml(t.closed, 'CLOSED VALUE', true) : '');
   }
 
@@ -10800,8 +10826,11 @@ function render() {
     var archPids = Object.keys(portfolios).filter(function(pid) { return portfolios[pid].archive && !portfolios[pid].foreign; }).sort(function(a, b) { return portfolios[a].name.localeCompare(portfolios[b].name); });
     archPids.forEach(function(pid) {
       (portfolios[pid].positions || []).forEach(function(pos) {
-        var c = getPositionCurrencyCode(pos, portfolios[pid].currencyCode);
-        if (c !== 'USD' && archNonUSD.indexOf(c) === -1) archNonUSD.push(c);
+        if (!(pos.qty > 0)) return;
+        var base = (portfolios[pid].currencyCode || 'USD').toUpperCase();
+        [getPositionCurrencyCode(pos, base), base].forEach(function(c) {
+          if (c !== 'USD' && archNonUSD.indexOf(c) === -1) archNonUSD.push(c);
+        });
       });
     });
     // Archived bond portfolios — same FX pool
@@ -10811,7 +10840,7 @@ function render() {
     archBondIds.forEach(function(bpId) {
       var bp = bondPortfolios[bpId];
       var bpCur = (bp.currencyCode || 'USD').toUpperCase();
-      if (bpCur !== 'USD' && archNonUSD.indexOf(bpCur) === -1) archNonUSD.push(bpCur);
+      if (bpCur !== 'USD' && (bp.positions || []).length && archNonUSD.indexOf(bpCur) === -1) archNonUSD.push(bpCur);
       (bp.positions || []).forEach(function(pos) {
         var bond = bondsDb.find(function(b) { return b.id === pos.bondId; });
         if (bond && bond.currency !== 'USD' && archNonUSD.indexOf(bond.currency) === -1) archNonUSD.push(bond.currency);
@@ -10823,7 +10852,7 @@ function render() {
     archCashIds.forEach(function(cpid) {
       var cp = archCashPortfolios[cpid];
       var baseCur = (cp.currencyCode || 'USD').toUpperCase();
-      if (baseCur !== 'USD' && archNonUSD.indexOf(baseCur) === -1) archNonUSD.push(baseCur);
+      if (baseCur !== 'USD' && (cp.entries || []).length && archNonUSD.indexOf(baseCur) === -1) archNonUSD.push(baseCur);
       (cp.entries || []).forEach(function(e) {
         var c = (e.currency || baseCur).toUpperCase();
         if (c !== 'USD' && archNonUSD.indexOf(c) === -1) archNonUSD.push(c);
@@ -10841,12 +10870,11 @@ function render() {
           var pcur = getPositionCurrent(pos);
           if (pcur != null && pos.qty > 0) {
             var posCur = getPositionCurrencyCode(pos, baseCur);
-            var rateToUSD = posCur === 'USD' ? 1 : (archFxRates[posCur] || 1);
+            var rateToUSD = usdRate(archFxRates, posCur), rateToBase = rateBetween(archFxRates, posCur, baseCur);
             valUSD += pos.qty * pcur * rateToUSD;
             costUSD += pos.qty * pos.entry * rateToUSD;
-            var rateBaseToUSD = baseCur === 'USD' ? 1 : (archFxRates[baseCur] || 1);
-            valBase += pos.qty * pcur * rateToUSD / rateBaseToUSD;
-            costBase += pos.qty * pos.entry * rateToUSD / rateBaseToUSD;
+            valBase += pos.qty * pcur * rateToBase;
+            costBase += pos.qty * pos.entry * rateToBase;
             hasAny = true;
           }
         });
@@ -10865,14 +10893,12 @@ function render() {
         var cp = archCashPortfolios[cpid];
         var baseCur = (cp.currencyCode || 'USD').toUpperCase();
         var netBase = 0, netUSD = 0, entryCount = 0;
-        var rateBaseToUSD = baseCur === 'USD' ? 1 : (archFxRates[baseCur] || 1);
         (cp.entries || []).forEach(function(e) {
           if (endedBeforeSellFilter(e.date)) return;
           entryCount++;
           var entryCur = (e.currency || baseCur).toUpperCase();
-          var rateToUSD = entryCur === 'USD' ? 1 : (archFxRates[entryCur] || 1);
-          netUSD += e.amount * rateToUSD;
-          netBase += e.amount * rateToUSD / rateBaseToUSD;
+          netUSD += e.amount * usdRate(archFxRates, entryCur);
+          netBase += e.amount * rateBetween(archFxRates, entryCur, baseCur);
         });
         return {
           id: cpid, name: cp.name,
@@ -10896,7 +10922,6 @@ function render() {
       return archBondIds.map(function(bpId) {
         var bp = bondPortfolios[bpId];
         var bpCur = (bp.currencyCode || 'USD').toUpperCase();
-        var bpRateToUSD = bpCur === 'USD' ? 1 : (archFxRates[bpCur] || 1);
         var valUSD = 0, profitUSD = 0, bodyUSD = 0, couponUSD = 0;
         var valBase = 0, profitBase = 0, bodyBase = 0, couponBase = 0;
         var hasAny = false;
@@ -10908,7 +10933,7 @@ function render() {
             if (!(pos.amount > 0)) return;
             if (endedBeforeSellFilter(depositEndDate(pos))) return;
             var dc = calcDeposit(pos, bpCur);
-            var dRate = bpCur === 'USD' ? 1 : (archFxRates[bpCur] || 1);
+            var dRate = usdRate(archFxRates, bpCur);
             valUSD += pos.amount * dRate; profitUSD += dc.profit * dRate; couponUSD += dc.profit * dRate;
             valBase += pos.amount; profitBase += dc.profit; couponBase += dc.profit;
             hasAny = true;
@@ -10923,14 +10948,14 @@ function render() {
           var couponIncome = res.coupon;
           var bodyPL = res.body;
           var totalProfit = couponIncome + bodyPL;
-          var posRateToUSD = bond.currency === 'USD' ? 1 : (archFxRates[bond.currency] || 1);
+          var posRateToUSD = usdRate(archFxRates, bond.currency), toBase = rateBetween(archFxRates, bond.currency, bpCur);
           var vUSD = positionValue * posRateToUSD;
           var pUSD = totalProfit * posRateToUSD;
           var bUSD = bodyPL * posRateToUSD;
           var cUSD = couponIncome * posRateToUSD;
           valUSD += vUSD; profitUSD += pUSD; bodyUSD += bUSD; couponUSD += cUSD;
-          valBase += vUSD / bpRateToUSD; profitBase += pUSD / bpRateToUSD;
-          bodyBase += bUSD / bpRateToUSD; couponBase += cUSD / bpRateToUSD;
+          valBase += positionValue * toBase; profitBase += totalProfit * toBase;
+          bodyBase += bodyPL * toBase; couponBase += couponIncome * toBase;
           hasAny = true;
         });
         return {
@@ -10958,10 +10983,10 @@ function render() {
         var pnl = s.val !== null ? s.val - s.cost : null;
         var ret = (pnl !== null && s.cost) ? pnl / s.cost * 100 : null;
         var weight = (s.valUSD !== null && totalValUSD > 0) ? s.valUSD / totalValUSD * 100 : null;
-        var c = pnl === null ? '' : (pnl >= 0 ? 'pos' : 'neg');
+        var c = pnl === null ? '' : cls(pnl);
         summaryRows += '<tr>'
           + '<td style="text-align:left;white-space:nowrap;cursor:pointer" onclick="switchPortfolio(&apos;' + s.id + '&apos;)">' + s.name + '</td>'
-          + '<td>' + (s.val !== null ? (CURRENCY_SYMBOLS[s.currencyCode] || s.currencyCode) + f2(s.val) : '&mdash;') + '</td>'
+          + '<td>' + fMoney(CURRENCY_SYMBOLS[s.currencyCode] || s.currencyCode, s.val) + '</td>'
           + '<td class="' + c + '">' + (pnl !== null ? fSign(pnl) : '&mdash;') + '</td>'
           + '<td class="' + c + '">' + (ret !== null ? fPct(ret) : '&mdash;') + '</td>'
           + '<td>' + (weight !== null ? fPctNoSign(weight) : '&mdash;') + '</td>'
@@ -10969,7 +10994,7 @@ function render() {
       });
       var totPnL = totalValUSD - totalCostUSD;
       var totRet = totalCostUSD ? totPnL / totalCostUSD * 100 : null;
-      var c = totPnL >= 0 ? 'pos' : 'neg';
+      var c = cls(totPnL);
 
       var archiveHtml = (archPids.length > 0
         ? '<div class="table-wrap"><table>'
@@ -10983,7 +11008,7 @@ function render() {
           + '<tbody>' + summaryRows + '</tbody>'
           + '</table></div>'
           + '<div class="totals-bar">'
-          + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">$' + f2(totalValUSD) + '</div></div>'
+          + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', totalValUSD) + '</div></div>'
           + '<div class="total-block"><div class="total-label">P&amp;L</div><div class="total-value ' + c + '">' + fSign(totPnL) + '</div></div>'
           + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + c + '">' + (totRet !== null ? fPct(totRet) : '&mdash;') + '</div></div>'
           + '</div>'
@@ -11001,7 +11026,7 @@ function render() {
       // Coupon income, and the profit and return built on it, stay out of the
       // grand total (income arrives through cash), so they're shown dim.
       function dimBondCoupon(v, currSym) {
-        if (Math.abs(v) < 0.005) return '<span style="color:var(--dim)">&mdash;</span>';
+        if (isNaN(v) || Math.abs(v) < 0.005) return '<span style="color:var(--dim)">&mdash;</span>';
         return '<span style="color:var(--dim)">' + currSym + f2(v) + '</span>';
       }
       var bondRows = '';
@@ -11015,10 +11040,10 @@ function render() {
         var c = s.profit >= 0 ? 'pos' : 'neg';
         bondRows += '<tr>'
           + '<td style="text-align:left;white-space:nowrap;cursor:pointer" onclick="showBondPortfolio(&apos;' + s.id + '&apos;)">' + s.name + '</td>'
-          + '<td>' + s.currency + f2(s.val) + '</td>'
+          + '<td>' + fMoney(s.currency, s.val) + '</td>'
           + '<td>' + fmtBondBody(s.body, s.currency) + '</td>'
           + '<td>' + dimBondCoupon(s.coupon, s.currency) + '</td>'
-          + '<td style="color:var(--dim)">' + s.currency + f2(s.profit) + '</td>'
+          + '<td style="color:var(--dim)">' + fMoney(s.currency, s.profit) + '</td>'
           + '<td style="color:var(--dim)">' + (ret !== null ? fPct(ret) : '&mdash;') + '</td>'
           + '<td>' + (weight !== null ? fPctNoSign(weight) : '&mdash;') + '</td>'
           + '</tr>';
@@ -11039,10 +11064,10 @@ function render() {
           + '<tbody>' + bondRows + '</tbody>'
           + '</table></div>'
           + '<div class="totals-bar">'
-          + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">$' + f2(bondTotValUSD) + '</div></div>'
+          + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', bondTotValUSD) + '</div></div>'
           + '<div class="total-block"><div class="total-label">BODY P&amp;L</div><div class="total-value">' + fmtBondBody(bondTotBodyUSD, '$') + '</div></div>'
           + '<div class="total-block"><div class="total-label">COUPON INC</div><div class="total-value">' + dimBondCoupon(bondTotCouponUSD, '$') + '</div></div>'
-          + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value" style="color:var(--dim)">$' + f2(bondTotProfitUSD) + '</div></div>'
+          + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value" style="color:var(--dim)">' + fMoney('$', bondTotProfitUSD) + '</div></div>'
           + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value" style="color:var(--dim)">' + (bondTotRet !== null ? fPct(bondTotRet) : '&mdash;') + '</div></div>'
           + '</div></div>'
         : '');
@@ -11055,15 +11080,15 @@ function render() {
         var sym = s.currency;
         var sign = s.net >= 0 ? '+' : '-';
         var sep = (sym.length === 1) ? '' : ' ';
-        var amtStr = sign + sym + sep + f2(Math.abs(s.net));
-        var cClass = s.net >= 0 ? 'pos' : 'neg';
+        var amtStr = isNaN(s.net) ? '&mdash;' : sign + sym + sep + f2(Math.abs(s.net));
+        var cClass = cls(s.net);
         cashTotalUSD += s.netUSD;
         cashRows += '<tr>'
           + '<td style="text-align:left;white-space:nowrap;cursor:pointer" onclick="showCashPortfolio(\'' + s.id + '\')">' + s.name + '</td>'
           + '<td class="' + cClass + '">' + amtStr + '</td>'
           + '</tr>';
       });
-      var cashTotalClass = cashTotalUSD >= 0 ? 'pos' : 'neg';
+      var cashTotalClass = cls(cashTotalUSD);
       var cashTotalSign = cashTotalUSD >= 0 ? '+' : '-';
 
       // Wrap table + totals-bar in a container with padding-right that approximately
@@ -11080,7 +11105,7 @@ function render() {
           + '<tbody>' + cashRows + '</tbody>'
           + '</table></div>'
           + '<div class="totals-bar">'
-          + '<div class="total-block"><div class="total-label">NET TOTAL</div><div class="total-value ' + cashTotalClass + '">' + cashTotalSign + '$' + f2(Math.abs(cashTotalUSD)) + '</div></div>'
+          + '<div class="total-block"><div class="total-label">NET TOTAL</div><div class="total-value ' + cashTotalClass + '">' + (isNaN(cashTotalUSD) ? '&mdash;' : cashTotalSign + '$' + f2(Math.abs(cashTotalUSD))) + '</div></div>'
           + '</div></div>'
         : '');
 
@@ -11094,8 +11119,9 @@ function render() {
       var gStocks = archPids.length > 0 ? totPnL : null;
       var gBonds  = bondStats.length > 0 ? bondTotBodyUSD : null;
       var gCash   = cashStats.length > 0 ? cashTotalUSD : null;
-      var gSum    = (gStocks || 0) + (gBonds || 0) + (gCash || 0);
-      function gCls(v) { return v == null ? '' : (v >= 0 ? 'pos' : 'neg'); }
+      // An absent section adds nothing; one without its rate leaves no total.
+      var gSum    = [gStocks, gBonds, gCash].reduce(function(sum, v) { return sum + (v === null ? 0 : v); }, 0);
+      function gCls(v) { return v == null ? '' : cls(v); }
       function gFmt(v) { return v == null ? '<span style="color:var(--dim)">&mdash;</span>' : fSign(v); }
       var grandTotalHtml = hasAnySection
         ? '<div style="margin-top:18px;padding:14px 16px;background:var(--bg2);border:1px solid var(--border)">'
@@ -11112,7 +11138,7 @@ function render() {
         ? '<div style="color:var(--dim);padding:20px;text-align:center">No realized portfolios</div>'
         : '';
 
-      area.innerHTML = archiveHtml + bondHtml + cashHtml + grandTotalHtml + emptyMsg;
+      area.innerHTML = ratesNoticeHtml(archNonUSD, archFxRates) + archiveHtml + bondHtml + cashHtml + grandTotalHtml + emptyMsg;
     }
 
     if (archNonUSD.length === 0) {
@@ -11150,10 +11176,12 @@ function render() {
 
     // Collect non-portfolio-currency codes for FX
     var cashNonUSD = [];
-    if (pCur !== 'USD') cashNonUSD.push(pCur);
     entries.forEach(function(e) {
-      var c = (e.currency || pCur).toUpperCase();
-      if (c !== 'USD' && cashNonUSD.indexOf(c) === -1) cashNonUSD.push(c);
+      var ec = (e.currency || pCur).toUpperCase();
+      if (ec === pCur) return;
+      [ec, pCur].forEach(function(c) {
+        if (c !== 'USD' && cashNonUSD.indexOf(c) === -1) cashNonUSD.push(c);
+      });
     });
 
     var cashFxRates = {};
@@ -11167,9 +11195,7 @@ function render() {
         var amtStr = sign + amtSym + (amtSym.length === 1 ? '' : ' ') + f2(Math.abs(e.amount));
         var amtClass = e.amount >= 0 ? 'pos' : 'neg';
         // Convert to portfolio currency
-        var rateAmtToUSD = amtCur === 'USD' ? 1 : (cashFxRates[amtCur] || 1);
-        var rateBaseToUSD = pCur === 'USD' ? 1 : (cashFxRates[pCur] || 1);
-        var converted = e.amount * rateAmtToUSD / rateBaseToUSD;
+        var converted = e.amount * rateBetween(cashFxRates, amtCur, pCur);
         totalInPortfolioCur += converted;
         if (editCashEntryId === e.id) {
           rows += '<tr><td colspan="5" style="padding:8px 6px;background:var(--bg2)">'
@@ -11196,9 +11222,9 @@ function render() {
             + '</tr>';
         }
       });
-      var totalClass = totalInPortfolioCur >= 0 ? 'pos' : 'neg';
+      var totalClass = cls(totalInPortfolioCur);
       var totalSign = totalInPortfolioCur >= 0 ? '+' : '-';
-      var totalStr = totalSign + pSym + (pSym.length === 1 ? '' : ' ') + f2(Math.abs(totalInPortfolioCur));
+      var totalStr = isNaN(totalInPortfolioCur) ? '&mdash;' : totalSign + pSym + (pSym.length === 1 ? '' : ' ') + f2(Math.abs(totalInPortfolioCur));
       var totalRow = '<tr style="border-top:1px solid var(--border);font-weight:bold">'
         + '<td style="padding:8px 6px" colspan="2">TOTAL</td>'
         + '<td class="' + totalClass + '" style="white-space:nowrap;padding:8px 6px">' + totalStr + '</td>'
@@ -11233,7 +11259,7 @@ function render() {
     }
 
     function paint() {
-      area.innerHTML = '<div style="overflow-x:auto">' + buildCashTable() + '</div>' + buildCashAddForm();
+      area.innerHTML = '<div style="overflow-x:auto">' + buildCashTable() + '</div>' + ratesNoticeHtml(cashNonUSD, cashFxRates) + buildCashAddForm();
     }
 
     if (cashNonUSD.length === 0) {
@@ -11464,7 +11490,7 @@ function render() {
     var bondsViewNonUSD = [];
     sortedPositions.forEach(function(pos) {
       var b = bondsDb.find(function(x) { return x.id === pos.bondId; });
-      if (!b || b.currency === bpCurrency) return; // same currency as portfolio → no FX needed
+      if (!b || pos.qty === 0 || b.currency === bpCurrency) return; // same currency as portfolio → no FX needed
       // Different currencies → need rates against USD for both
       if (b.currency !== 'USD' && bondsViewNonUSD.indexOf(b.currency) === -1) {
         bondsViewNonUSD.push(b.currency);
@@ -11475,7 +11501,6 @@ function render() {
     });
 
     function renderBondsViewWithRates() {
-      var bpRateToUSD = bpCurrency === 'USD' ? 1 : (bondsViewFx[bpCurrency] || 1);
       var rows = '';
       var totValueActive = 0, totProfitActive = 0, totBodyActive = 0, totCouponActive = 0;
       var totValueMatured = 0, totProfitMatured = 0, totBodyMatured = 0, totCouponMatured = 0;
@@ -11498,8 +11523,7 @@ function render() {
           couponBp = calc.couponIncome;
         } else {
           // Different currency → convert via USD: amount × bondToUSD / portfolioToUSD
-          var bondRateToUSD = bondCurr === 'USD' ? 1 : (bondsViewFx[bondCurr] || 1);
-          var conv = bondRateToUSD / bpRateToUSD;
+          var conv = rateBetween(bondsViewFx, bondCurr, bpCurrency);
           valBp = calc.positionValue * conv;
           profitBp = calc.totalProfit * conv;
           bodyBp = calc.bodyPL * conv;
@@ -11594,8 +11618,8 @@ function render() {
         }
       });
 
-      var pClassA = totProfitActive >= 0 ? 'pos' : 'neg';
-      var pClassM = totProfitMatured >= 0 ? 'pos' : 'neg';
+      var pClassA = cls(totProfitActive);
+      var pClassM = cls(totProfitMatured);
 
       area.innerHTML = '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch">'
         + '<table style="border-collapse:collapse;font-size:13px">'
@@ -11613,18 +11637,19 @@ function render() {
         + '</tr></thead>'
         + '<tbody>' + rows + '</tbody>'
         + '</table></div>'
-        + (totValueActive > 0 ? '<div class="totals-bar">'
-        + '<div class="total-block"><div class="total-label">VALUE</div><div class="total-value" style="color:var(--bright)">' + portfolioCurrSym + f2(totValueActive) + '</div></div>'
+        + ratesNoticeHtml(bondsViewNonUSD, bondsViewFx)
+        + (totValueActive !== 0 ? '<div class="totals-bar">'
+        + '<div class="total-block"><div class="total-label">VALUE</div><div class="total-value" style="color:var(--bright)">' + fMoney(portfolioCurrSym, totValueActive) + '</div></div>'
         + '<div class="total-block"><div class="total-label">BODY P&amp;L</div><div class="total-value">' + fmtBondBody(totBodyActive, portfolioCurrSym) + '</div></div>'
         + '<div class="total-block"><div class="total-label">COUPON INC</div><div class="total-value">' + fmtBondCoupon(totCouponActive, portfolioCurrSym) + '</div></div>'
-        + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value ' + pClassA + '">' + portfolioCurrSym + f2(totProfitActive) + '</div></div>'
+        + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value ' + pClassA + '">' + fMoney(portfolioCurrSym, totProfitActive) + '</div></div>'
         + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + pClassA + '">' + (totValueActive > 0 ? f2(totProfitActive/totValueActive*100) + '%' : '—') + '</div></div>'
         + '</div>' : '')
-        + (totValueMatured > 0 ? '<div class="totals-bar" style="opacity:0.6">'
-        + '<div class="total-block"><div class="total-label">CLOSED VALUE</div><div class="total-value" style="color:var(--bright)">' + portfolioCurrSym + f2(totValueMatured) + '</div></div>'
+        + (totValueMatured !== 0 ? '<div class="totals-bar" style="opacity:0.6">'
+        + '<div class="total-block"><div class="total-label">CLOSED VALUE</div><div class="total-value" style="color:var(--bright)">' + fMoney(portfolioCurrSym, totValueMatured) + '</div></div>'
         + '<div class="total-block"><div class="total-label">BODY P&amp;L</div><div class="total-value">' + fmtBondBody(totBodyMatured, portfolioCurrSym) + '</div></div>'
         + '<div class="total-block"><div class="total-label">COUPON INC</div><div class="total-value">' + fmtBondCoupon(totCouponMatured, portfolioCurrSym) + '</div></div>'
-        + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value ' + pClassM + '">' + portfolioCurrSym + f2(totProfitMatured) + '</div></div>'
+        + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value ' + pClassM + '">' + fMoney(portfolioCurrSym, totProfitMatured) + '</div></div>'
         + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + pClassM + '">' + (totValueMatured > 0 ? f2(totProfitMatured/totValueMatured*100) + '%' : '—') + '</div></div>'
         + '</div>' : '')
         + (bp.archive ? '' : renderBondAddForm(currentBondPortfolioId));
@@ -11654,10 +11679,9 @@ function render() {
     var bsNonUSD = [];
     bsBpIds.forEach(function(bpId) {
       var bp = bondPortfolios[bpId];
-      if (bp.type === 'deposit') {
-        var c = (bp.currencyCode || 'USD').toUpperCase();
-        if (c !== 'USD' && bsNonUSD.indexOf(c) === -1) bsNonUSD.push(c);
-      } else {
+      var c = (bp.currencyCode || 'USD').toUpperCase();
+      if (c !== 'USD' && (bp.positions || []).length && bsNonUSD.indexOf(c) === -1) bsNonUSD.push(c);
+      if (bp.type !== 'deposit') {
         (bp.positions || []).forEach(function(pos) {
           var bond = bondsDb.find(function(b) { return b.id === pos.bondId; });
           if (bond && bond.currency !== 'USD' && bsNonUSD.indexOf(bond.currency) === -1) bsNonUSD.push(bond.currency);
@@ -11697,7 +11721,7 @@ function render() {
       return bsBpIds.map(function(bpId) {
         var bp = bondPortfolios[bpId];
         var bpCurrency = (bp.currencyCode || 'USD').toUpperCase();
-        var bpRateToUSD = bpCurrency === 'USD' ? 1 : (bsFxRates[bpCurrency] || 1);
+        var bpRateToUSD = usdRate(bsFxRates, bpCurrency);
         var aValBase = 0, aProfitBase = 0, aBodyBase = 0, aCouponBase = 0;
         var aValUSD = 0, aProfitUSD = 0, aBodyUSD = 0, aCouponUSD = 0, hasActive = false;
         var mValBase = 0, mProfitBase = 0, mBodyBase = 0, mCouponBase = 0;
@@ -11720,17 +11744,17 @@ function render() {
             if (pos.qty === 0) return;
             var calc = calcBondPosSummary(pos);
             if (!calc) return;
-            var rate = calc.currency === 'USD' ? 1 : (bsFxRates[calc.currency] || 1);
+            var rate = usdRate(bsFxRates, calc.currency), toBase = rateBetween(bsFxRates, calc.currency, bpCurrency);
             var vUSD = calc.positionValue * rate, pUSD = calc.totalProfit * rate;
             var bUSD = calc.bodyPL * rate, cUSD = calc.couponIncome * rate;
             if (calc.isMatured) {
-              mValBase += vUSD / bpRateToUSD; mProfitBase += pUSD / bpRateToUSD;
-              mBodyBase += bUSD / bpRateToUSD; mCouponBase += cUSD / bpRateToUSD;
+              mValBase += calc.positionValue * toBase; mProfitBase += calc.totalProfit * toBase;
+              mBodyBase += calc.bodyPL * toBase; mCouponBase += calc.couponIncome * toBase;
               mValUSD += vUSD; mProfitUSD += pUSD; mBodyUSD += bUSD; mCouponUSD += cUSD;
               hasMatured = true;
             } else {
-              aValBase += vUSD / bpRateToUSD; aProfitBase += pUSD / bpRateToUSD;
-              aBodyBase += bUSD / bpRateToUSD; aCouponBase += cUSD / bpRateToUSD;
+              aValBase += calc.positionValue * toBase; aProfitBase += calc.totalProfit * toBase;
+              aBodyBase += calc.bodyPL * toBase; aCouponBase += calc.couponIncome * toBase;
               aValUSD += vUSD; aProfitUSD += pUSD; aBodyUSD += bUSD; aCouponUSD += cUSD;
               hasActive = true;
             }
@@ -11764,14 +11788,14 @@ function render() {
         function makeRow(d, isMatured) {
           var ret = d.val ? d.profit / d.val * 100 : null;
           var weight = (totAValUSD > 0 && !isMatured) ? d.valUSD / totAValUSD * 100 : null;
-          var c = d.profit >= 0 ? 'pos' : 'neg';
+          var c = cls(d.profit);
           var rowStyle = isMatured ? ' style="font-style:italic;opacity:0.6"' : '';
           return '<tr' + rowStyle + '>'
             + '<td style="text-align:left;white-space:nowrap;cursor:pointer" onclick="showBondPortfolio(&apos;' + s.id + '&apos;)">' + s.name + (isMatured ? ' <span style="font-size:10px;color:var(--dim)">(closed)</span>' : '') + '</td>'
-            + '<td>' + s.currency + f2(d.val) + '</td>'
+            + '<td>' + fMoney(s.currency, d.val) + '</td>'
             + '<td>' + fmtBondBody(d.body, s.currency) + '</td>'
             + '<td>' + fmtBondCoupon(d.coupon, s.currency) + '</td>'
-            + '<td class="' + c + '">' + s.currency + f2(d.profit) + '</td>'
+            + '<td class="' + c + '">' + fMoney(s.currency, d.profit) + '</td>'
             + '<td class="' + c + '">' + (ret !== null ? fPct(ret) : '&mdash;') + '</td>'
             + '<td>' + (weight !== null ? fPctNoSign(weight) : '&mdash;') + '</td>'
             + '</tr>';
@@ -11779,11 +11803,11 @@ function render() {
         if (s.active) bsRows += makeRow(s.active, false);
         if (s.matured) bsRows += makeRow(s.matured, true);
       });
-      var cA = totAProfitUSD >= 0 ? 'pos' : 'neg';
-      var cM = totMProfitUSD >= 0 ? 'pos' : 'neg';
+      var cA = cls(totAProfitUSD);
+      var cM = cls(totMProfitUSD);
       var totAret = totAValUSD > 0 ? totAProfitUSD / totAValUSD * 100 : null;
       var totMret = totMValUSD > 0 ? totMProfitUSD / totMValUSD * 100 : null;
-      area.innerHTML = '<div class="table-wrap">'
+      area.innerHTML = ratesNoticeHtml(bsNonUSD, bsFxRates) + '<div class="table-wrap">'
         + '<table>'
         + '<thead><tr>'
         + '<th style="text-align:left;padding:5px 4px;font-size:9px;color:var(--dim);letter-spacing:1px;border-bottom:1px solid var(--border)">PORTFOLIO</th>'
@@ -11796,18 +11820,18 @@ function render() {
         + '</tr></thead>'
         + '<tbody>' + bsRows + '</tbody>'
         + '</table></div>'
-        + (totAValUSD > 0 ? '<div class="totals-bar">'
-        + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">$' + f2(totAValUSD) + '</div></div>'
+        + (totAValUSD !== 0 ? '<div class="totals-bar">'
+        + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', totAValUSD) + '</div></div>'
         + '<div class="total-block"><div class="total-label">BODY P&amp;L</div><div class="total-value">' + fmtBondBody(totABodyUSD, '$') + '</div></div>'
         + '<div class="total-block"><div class="total-label">COUPON INC</div><div class="total-value">' + fmtBondCoupon(totACouponUSD, '$') + '</div></div>'
-        + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value ' + cA + '">$' + f2(totAProfitUSD) + '</div></div>'
+        + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value ' + cA + '">' + fMoney('$', totAProfitUSD) + '</div></div>'
         + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + cA + '">' + (totAret !== null ? fPct(totAret) : '&mdash;') + '</div></div>'
         + '</div>' : '')
-        + (totMValUSD > 0 ? '<div class="totals-bar" style="opacity:0.6">'
-        + '<div class="total-block"><div class="total-label">TOTAL CLOSED</div><div class="total-value" style="color:var(--bright)">$' + f2(totMValUSD) + '</div></div>'
+        + (totMValUSD !== 0 ? '<div class="totals-bar" style="opacity:0.6">'
+        + '<div class="total-block"><div class="total-label">TOTAL CLOSED</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', totMValUSD) + '</div></div>'
         + '<div class="total-block"><div class="total-label">BODY P&amp;L</div><div class="total-value">' + fmtBondBody(totMBodyUSD, '$') + '</div></div>'
         + '<div class="total-block"><div class="total-label">COUPON INC</div><div class="total-value">' + fmtBondCoupon(totMCouponUSD, '$') + '</div></div>'
-        + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value ' + cM + '">$' + f2(totMProfitUSD) + '</div></div>'
+        + '<div class="total-block"><div class="total-label">PROFIT</div><div class="total-value ' + cM + '">' + fMoney('$', totMProfitUSD) + '</div></div>'
         + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + cM + '">' + (totMret !== null ? fPct(totMret) : '&mdash;') + '</div></div>'
         + '</div>' : '');
     }
@@ -11838,11 +11862,12 @@ function render() {
     smPids.forEach(function(pid) {
       var p = portfolios[pid];
       var base = (p.currencyCode || 'USD').toUpperCase();
-      if (base !== 'USD' && smNonUSD.indexOf(base) === -1) smNonUSD.push(base);
       var smScanPosns = smScanDoFilter ? filterPositions(p.positions || []) : (p.positions || []);
       smScanPosns.forEach(function(pos) {
-        var c = getPositionCurrencyCode(pos, base);
-        if (c !== 'USD' && smNonUSD.indexOf(c) === -1) smNonUSD.push(c);
+        if (pos.sold || !(pos.qty > 0)) return;
+        [getPositionCurrencyCode(pos, base), base].forEach(function(c) {
+          if (c !== 'USD' && smNonUSD.indexOf(c) === -1) smNonUSD.push(c);
+        });
       });
     });
 
@@ -11851,8 +11876,8 @@ function render() {
       var rows = smRes.rows, totCloseUSD = smRes.totCloseUSD, totCurrentUSD = smRes.totCurrentUSD, hasAny = smRes.hasAny;
       var totDelta = totCurrentUSD - totCloseUSD;
       var totDeltaPct = totCloseUSD > 0 ? totDelta / totCloseUSD * 100 : null;
-      var tClass = totDelta >= 0 ? 'pos' : 'neg';
-      area.innerHTML = '<div class="table-wrap"><table>'
+      var tClass = cls(totDelta);
+      area.innerHTML = ratesNoticeHtml(smNonUSD, fxRates) + '<div class="table-wrap"><table>'
         + '<thead><tr>'
         + '<th style="text-align:left;padding:5px 4px;font-size:9px;color:var(--dim);letter-spacing:1px;border-bottom:1px solid var(--border)">PORTFOLIO</th>'
         + '<th style="width:0;padding:0;border-bottom:1px solid var(--border)"></th>'
@@ -11864,8 +11889,8 @@ function render() {
         + '<tbody>' + rows + '</tbody>'
         + '</table></div>'
         + (hasAny ? '<div class="totals-bar">'
-          + '<div class="total-block"><div class="total-label">AT CLOSE</div><div class="total-value" style="color:var(--bright)">$' + f2(totCloseUSD) + '</div></div>'
-          + '<div class="total-block"><div class="total-label">CURRENT</div><div class="total-value" style="color:var(--bright)">$' + f2(totCurrentUSD) + '</div></div>'
+          + '<div class="total-block"><div class="total-label">AT CLOSE</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', totCloseUSD) + '</div></div>'
+          + '<div class="total-block"><div class="total-label">CURRENT</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', totCurrentUSD) + '</div></div>'
           + '<div class="total-block"><div class="total-label">&#916;</div><div class="total-value ' + tClass + '">' + fSign(totDelta) + '</div></div>'
           + '<div class="total-block"><div class="total-label">&#916;%</div><div class="total-value ' + tClass + '">' + (totDeltaPct !== null ? fSign(totDeltaPct) + '%' : '—') + '</div></div>'
           + '</div>' : '');
@@ -11905,8 +11930,11 @@ function render() {
     summaryPids.forEach(function(pid) {
       var sumScanPosns = summaryDoFilter ? filterPositions(portfolios[pid].positions || []) : (portfolios[pid].positions || []);
       sumScanPosns.forEach(function(pos) {
-        var c = getPositionCurrencyCode(pos, portfolios[pid].currencyCode);
-        if (c !== 'USD' && summaryNonUSD.indexOf(c) === -1) summaryNonUSD.push(c);
+        if (!(pos.qty > 0)) return;
+        var base = (portfolios[pid].currencyCode || 'USD').toUpperCase();
+        [getPositionCurrencyCode(pos, base), base].forEach(function(c) {
+          if (c !== 'USD' && summaryNonUSD.indexOf(c) === -1) summaryNonUSD.push(c);
+        });
       });
     });
 
@@ -11919,7 +11947,6 @@ function render() {
       return summaryPids.map(function(pid) {
         var p = portfolios[pid];
         var baseCur = (p.currencyCode || 'USD').toUpperCase();
-        var rateBaseToUSD = baseCur === 'USD' ? 1 : (summaryFxRates[baseCur] || 1);
         var acc = {
           active: { valUSD: 0, costUSD: 0, val: 0, cost: 0, any: false },
           closed: { valUSD: 0, costUSD: 0, val: 0, cost: 0, any: false }
@@ -11930,11 +11957,11 @@ function render() {
           if (pcur != null && pos.qty > 0) {
             var a = pos.sold ? acc.closed : acc.active;
             var posCur = getPositionCurrencyCode(pos, baseCur);
-            var rateToUSD = posCur === 'USD' ? 1 : (summaryFxRates[posCur] || 1);
+            var rateToUSD = usdRate(summaryFxRates, posCur), rateToBase = rateBetween(summaryFxRates, posCur, baseCur);
             a.valUSD += pos.qty * pcur * rateToUSD;
             a.costUSD += pos.qty * pos.entry * rateToUSD;
-            a.val += pos.qty * pcur * rateToUSD / rateBaseToUSD;
-            a.cost += pos.qty * pos.entry * rateToUSD / rateBaseToUSD;
+            a.val += pos.qty * pcur * rateToBase;
+            a.cost += pos.qty * pos.entry * rateToBase;
             a.any = true;
           }
         });
@@ -11968,12 +11995,12 @@ function render() {
         var pnl = d ? d.val - d.cost : null;
         var ret = (pnl !== null && d.cost) ? pnl / d.cost * 100 : null;
         var weight = (!isClosed && d && totalValUSD > 0) ? d.valUSD / totalValUSD * 100 : null;
-        var c = pnl === null ? '' : (pnl >= 0 ? 'pos' : 'neg');
+        var c = pnl === null ? '' : cls(pnl);
         return '<tr' + (isClosed ? ' style="font-style:italic;opacity:0.6"' : '') + '>'
           + '<td style="text-align:left;white-space:nowrap;cursor:pointer" onclick="switchPortfolio(&apos;' + s.id + '&apos;)">' + s.name
             + (isClosed ? ' <span style="font-size:10px;color:var(--dim)">(closed)</span>' : '') + '</td>'
           + (isClosed ? '<td style="width:0;padding:0 2px 0 0"></td>' : stalePortfolioColHtml(s.id))
-          + '<td>' + (d ? (CURRENCY_SYMBOLS[s.currencyCode] || s.currencyCode) + f2(d.val) : '&mdash;') + '</td>'
+          + '<td>' + (d ? fMoney(CURRENCY_SYMBOLS[s.currencyCode] || s.currencyCode, d.val) : '&mdash;') + '</td>'
           + '<td class="' + c + '">' + (pnl !== null ? fSign(pnl) : '&mdash;') + '</td>'
           + '<td class="' + c + '">' + (ret !== null ? fPct(ret) : '&mdash;') + '</td>'
           + '<td>' + (weight !== null ? fPctNoSign(weight) : '&mdash;') + '</td>'
@@ -11988,12 +12015,12 @@ function render() {
 
       var totPnL = totalValUSD - totalCostUSD;
       var totRet = totalCostUSD ? totPnL / totalCostUSD * 100 : null;
-      var c = totPnL >= 0 ? 'pos' : 'neg';
+      var c = cls(totPnL);
       var totClosedPnL = totalClosedValUSD - totalClosedCostUSD;
       var totClosedRet = totalClosedCostUSD ? totClosedPnL / totalClosedCostUSD * 100 : null;
-      var cClosed = totClosedPnL >= 0 ? 'pos' : 'neg';
+      var cClosed = cls(totClosedPnL);
 
-    area.innerHTML = '<div class="table-wrap">'
+    area.innerHTML = ratesNoticeHtml(nonUSD, summaryFxRates) + '<div class="table-wrap">'
       + '<table>'
       + '<thead><tr>'
       + '<th style="text-align:left;padding:5px 4px;font-size:9px;color:var(--dim);letter-spacing:1px;border-bottom:1px solid var(--border)">PORTFOLIO</th>'
@@ -12005,13 +12032,13 @@ function render() {
       + '</tr></thead>'
       + '<tbody>' + summaryRows + '</tbody>'
       + '</table></div>'
-      + ((totalValUSD > 0 || totalClosedValUSD === 0) ? '<div class="totals-bar">'
-      + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">$' + f2(totalValUSD) + '</div></div>'
+      + (!(totalValUSD === 0 && totalClosedValUSD !== 0) ? '<div class="totals-bar">'
+      + '<div class="total-block"><div class="total-label">TOTAL VALUE</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', totalValUSD) + '</div></div>'
       + '<div class="total-block"><div class="total-label">P&amp;L</div><div class="total-value ' + c + '">' + fSign(totPnL) + '</div></div>'
       + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + c + '">' + (totRet !== null ? fPct(totRet) : '&mdash;') + '</div></div>'
       + '</div>' : '')
-      + (totalClosedValUSD > 0 ? '<div class="totals-bar" style="opacity:0.6">'
-      + '<div class="total-block"><div class="total-label">TOTAL CLOSED</div><div class="total-value" style="color:var(--bright)">$' + f2(totalClosedValUSD) + '</div></div>'
+      + (totalClosedValUSD !== 0 ? '<div class="totals-bar" style="opacity:0.6">'
+      + '<div class="total-block"><div class="total-label">TOTAL CLOSED</div><div class="total-value" style="color:var(--bright)">' + fMoney('$', totalClosedValUSD) + '</div></div>'
       + '<div class="total-block"><div class="total-label">P&amp;L</div><div class="total-value ' + cClosed + '">' + fSign(totClosedPnL) + '</div></div>'
       + '<div class="total-block"><div class="total-label">RETURN</div><div class="total-value ' + cClosed + '">' + (totClosedRet !== null ? fPct(totClosedRet) : '&mdash;') + '</div></div>'
       + '</div>' : '');
@@ -12172,6 +12199,7 @@ function render() {
     // Fetch FX for market totals if needed
     var mktFxNeeded = [];
     mktSourceArr.forEach(function(p) {
+      if (p.sold || !(p.qty > 0)) return;
       var pc = getPositionCurrencyCode(p);
       if (pc !== baseCode && mktFxNeeded.indexOf(pc) === -1) mktFxNeeded.push(pc);
     });
@@ -12205,7 +12233,7 @@ function render() {
       });
       Promise.all(mktFxP).then(function() {
         var slot = document.getElementById('mktTotalsSlot');
-        if (slot) slot.innerHTML = buildMarketTotals(mktFxMap, baseCode, baseSym, mktSourceArr);
+        if (slot) slot.innerHTML = ratesNoticeHtml(mktFxNeeded, mktFxMap, baseCode) + buildMarketTotals(mktFxMap, baseCode, baseSym, mktSourceArr);
       });
     }
     return;
@@ -12441,10 +12469,7 @@ function render() {
         var p = wEntry.pos;
         var pcur = getPositionCurrent(p);
         if (pcur != null && p.qty > 0 && !(weightSkipsSold && p.sold)) {
-          var rate2 = 1;
-          var pc2 = getPositionCurrencyCode(p);
-          if (pc2 !== baseCode) rate2 = wFxMap[pc2 + baseCode] || 1;
-          wTotVal += p.qty * pcur * rate2;
+          wTotVal += posValueBase(p, pcur);
         }
       });
       var wSorted = getWeightSorted(weightSource.map(function(e) { return e.pos; }), wTotVal, wFxMap, baseCode);
@@ -12457,15 +12482,13 @@ function render() {
         return '<tr style="' + wSoldStyle + '">'
           + '<td style="text-align:left;white-space:nowrap">' + getTickerFlagHtml(p.ticker) + p.ticker + '</td>'
           + '<td style="padding:5px 4px;white-space:nowrap;color:var(--dim)">' + getPositionCurrencySymbol(p) + f2(p.qty * pcur) + '</td>'
-          + '<td style="padding:5px 4px;white-space:nowrap">' + baseSym + f2(posValBase) + '</td>'
+          + '<td style="padding:5px 4px;white-space:nowrap">' + fMoney(baseSym, posValBase) + '</td>'
           + '<td style="padding:5px 4px;white-space:nowrap">' + fPctNoSign(weight) + '</td>'
           + '<td style="text-align:left;white-space:nowrap;font-size:11px;color:var(--dim);padding-left:8px">' + (getPositionShortName(p) || '') + '</td>'
           + '</tr>';
       }
       function posValueBase(p, pcur) {
-        var pc = getPositionCurrencyCode(p);
-        var rate = pc !== baseCode ? (wFxMap[pc + baseCode] || 1) : 1;
-        return p.qty * pcur * rate;
+        return p.qty * pcur * rateTo(wFxMap, getPositionCurrencyCode(p), baseCode);
       }
       if (weightNameMode !== 'group') {
         wSorted.forEach(function(p) {
@@ -12504,7 +12527,7 @@ function render() {
           // Weightless sold rows stay last when ranking by weight, as in NAME mode.
           if (weightSkipsSold && weightSort.key === 'weight' && a.counts !== b.counts) return a.counts ? -1 : 1;
           if (weightSort.key === 'ticker') return weightSort.dir * a.label.localeCompare(b.label);
-          return weightSort.dir * (a.valBase > b.valBase ? 1 : a.valBase < b.valBase ? -1 : 0);
+          return weightSort.dir * (sortNum(a.valBase) > sortNum(b.valBase) ? 1 : sortNum(a.valBase) < sortNum(b.valBase) ? -1 : 0);
         });
         items.forEach(function(it) {
           var weight = (wTotVal > 0 && it.counts) ? (it.valBase / wTotVal) * 100 : null;
@@ -12521,7 +12544,7 @@ function render() {
           weightRows += '<tr>'
             + '<td style="text-align:left;white-space:nowrap">' + weightGroupButtonHtml(detail) + '</td>'
             + '<td style="padding:5px 4px;white-space:nowrap;color:var(--dim)">' + (it.mixed ? '&mdash;' : gSym + f2(it.valNative)) + '</td>'
-            + '<td style="padding:5px 4px;white-space:nowrap">' + baseSym + f2(it.valBase) + '</td>'
+            + '<td style="padding:5px 4px;white-space:nowrap">' + fMoney(baseSym, it.valBase) + '</td>'
             + '<td style="padding:5px 4px;white-space:nowrap">' + fPctNoSign(weight) + '</td>'
             + '<td style="text-align:left;white-space:nowrap;font-size:11px;color:var(--bright);padding-left:8px">' + it.group + '</td>'
             + '</tr>';
@@ -12531,13 +12554,13 @@ function render() {
       var foot = '<tr style="border-top:2px solid var(--border);font-weight:bold;color:var(--bright)">'
         + '<td style="text-align:left;white-space:nowrap;padding:6px 4px">TOTAL</td>'
         + '<td></td>'
-        + '<td style="padding:6px 4px;white-space:nowrap">' + baseSym + f2(wTotVal) + '</td>'
+        + '<td style="padding:6px 4px;white-space:nowrap">' + fMoney(baseSym, wTotVal) + '</td>'
         + '<td style="padding:6px 4px;white-space:nowrap">' + fPctNoSign(wTotVal > 0 ? 100 : null) + '</td>'
         + '<td></td>'
         + '</tr>';
       return { rows: weightRows, foot: foot };
     }
-    var weightTableHtml = '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch">'
+    var weightTableHtml = '<div id="weightNotice"></div><div style="overflow-x:auto;-webkit-overflow-scrolling:touch">'
       + '<table style="width:auto;border-collapse:collapse;font-size:13px">'
       + '<thead><tr>'
       + '<th style="text-align:left;padding:5px 4px;font-size:9px;color:var(--dim);letter-spacing:1px;border-bottom:1px solid var(--border);cursor:pointer;white-space:nowrap" onclick="sortWeight(&apos;ticker&apos;)">' + (weightSort.key==='ticker' ? (weightSort.dir>0?'&#9650;':'&#9660;')+' ' : '') + 'TICKER</th>'
@@ -12572,6 +12595,8 @@ function render() {
         if (tb) tb.innerHTML = wBuilt2.rows;
         var tf = document.getElementById('weightTfoot');
         if (tf) tf.innerHTML = wBuilt2.foot;
+        var nt = document.getElementById('weightNotice');
+        if (nt) nt.innerHTML = ratesNoticeHtml(posFxNeeded, wFxMap2, baseCode);
       });
     }
     return;
@@ -12595,6 +12620,7 @@ function render() {
     gwPids.forEach(function(pid) {
       var gwScanPosns = gwDoFilter ? filterPositions(ctxPortfolioPositions(pid)) : ctxPortfolioPositions(pid);
       gwScanPosns.forEach(function(pos) {
+        if (!(pos.qty > 0) || (!gwIsRealized && pos.sold)) return;
         var c = getPositionCurrencyCode(pos, portfolios[pid].currencyCode);
         if (c !== 'USD' && gwNonUSD.indexOf(c) === -1) gwNonUSD.push(c);
       });
@@ -12609,7 +12635,7 @@ function render() {
           if (!pos.qty || pos.qty <= 0 || pcur == null) return;
           if (!gwIsRealized && pos.sold) return;
           var posCur = getPositionCurrencyCode(pos, portfolios[pid].currencyCode);
-          var rateToUSD = posCur === 'USD' ? 1 : (fxRates[posCur] || 1);
+          var rateToUSD = usdRate(fxRates, posCur);
           var valUSD = pos.qty * pcur * rateToUSD;
           var t = pos.ticker.toUpperCase();
           // In GROUP mode a grouped ticker is keyed by its group, so all of the
@@ -12635,11 +12661,11 @@ function render() {
         return { ticker: tm.group || k, group: tm.group, n: Object.keys(tm.tickers).length, mixed: tm.mixed,
                  valUSD: tm.valUSD, valNative: tm.valNative,
                  currency: tm.currency, shortName: tm.shortName,
-                 weight: totalValUSD > 0 ? tm.valUSD / totalValUSD * 100 : 0 };
+                 weight: totalValUSD !== 0 ? tm.valUSD / totalValUSD * 100 : 0 };
       });
       rows.sort(function(a, b) {
         if (weightSort.key === 'ticker') return weightSort.dir * a.ticker.localeCompare(b.ticker);
-        return weightSort.dir * (a.valUSD > b.valUSD ? 1 : a.valUSD < b.valUSD ? -1 : 0);
+        return weightSort.dir * (sortNum(a.valUSD) > sortNum(b.valUSD) ? 1 : sortNum(a.valUSD) < sortNum(b.valUSD) ? -1 : 0);
       });
       _weightGroupDetails = [];
       // One row in the ALL POSITIONS format, used for the table and the modal.
@@ -12648,7 +12674,7 @@ function render() {
         return '<tr>'
           + '<td style="text-align:left;white-space:nowrap">' + ticker + '</td>'
           + '<td style="padding:5px 4px;white-space:nowrap;color:var(--dim)">' + sym + f2(valNative) + '</td>'
-          + '<td style="padding:5px 4px;white-space:nowrap">$' + f2(valUSD) + '</td>'
+          + '<td style="padding:5px 4px;white-space:nowrap">' + fMoney('$', valUSD) + '</td>'
           + '<td style="padding:5px 4px;white-space:nowrap">' + fPctNoSign(weight) + '</td>'
           + '<td style="text-align:left;white-space:nowrap;font-size:11px;color:var(--dim);padding-left:8px">' + nameHtml + '</td>'
           + '</tr>';
@@ -12658,12 +12684,12 @@ function render() {
         var members = Object.keys(tm.tickers).map(function(t) { var m = tm.tickers[t]; m.ticker = t; return m; });
         members.sort(function(a, b) {
           if (weightSort.key === 'ticker') return weightSort.dir * a.ticker.localeCompare(b.ticker);
-          return weightSort.dir * (a.valUSD > b.valUSD ? 1 : a.valUSD < b.valUSD ? -1 : 0);
+          return weightSort.dir * (sortNum(a.valUSD) > sortNum(b.valUSD) ? 1 : sortNum(a.valUSD) < sortNum(b.valUSD) ? -1 : 0);
         });
         return {
           title: r.group, n: r.n, head: weightDetailHeadHtml('$'),
           rows: members.map(function(m) {
-            return gwRowHtml(m.ticker, m.valNative, m.currency, m.valUSD, totalValUSD > 0 ? m.valUSD / totalValUSD * 100 : 0, m.shortName);
+            return gwRowHtml(m.ticker, m.valNative, m.currency, m.valUSD, totalValUSD !== 0 ? m.valUSD / totalValUSD * 100 : 0, m.shortName);
           }).join(''),
           foot: weightDetailFootHtml('$', r.valUSD, r.weight)
         };
@@ -12673,7 +12699,7 @@ function render() {
         return '<tr>'
           + '<td style="text-align:left;white-space:nowrap">' + (r.group ? weightGroupButtonHtml(groupDetail(r)) : r.ticker) + '</td>'
           + '<td style="padding:5px 4px;white-space:nowrap;color:var(--dim)">' + (r.mixed ? '&mdash;' : nativeSym + f2(r.valNative)) + '</td>'
-          + '<td style="padding:5px 4px;white-space:nowrap">$' + f2(r.valUSD) + '</td>'
+          + '<td style="padding:5px 4px;white-space:nowrap">' + fMoney('$', r.valUSD) + '</td>'
           + '<td style="padding:5px 4px;white-space:nowrap">' + fPctNoSign(r.weight) + '</td>'
           + '<td style="text-align:left;white-space:nowrap;font-size:11px;color:var(--' + (r.group ? 'bright' : 'dim') + ');padding-left:8px">' + (r.group || r.shortName) + '</td>'
           + '</tr>';
@@ -12681,14 +12707,14 @@ function render() {
       var foot = '<tr style="border-top:2px solid var(--border);font-weight:bold;color:var(--bright)">'
         + '<td style="text-align:left;white-space:nowrap;padding:6px 4px">TOTAL</td>'
         + '<td></td>'
-        + '<td style="padding:6px 4px;white-space:nowrap">$' + f2(totalValUSD) + '</td>'
+        + '<td style="padding:6px 4px;white-space:nowrap">' + fMoney('$', totalValUSD) + '</td>'
         + '<td style="padding:6px 4px;white-space:nowrap">' + fPctNoSign(totalValUSD > 0 ? 100 : null) + '</td>'
         + '<td></td>'
         + '</tr>';
       return { rows: rowsHtml, foot: foot };
     }
 
-    var gwTableHtml = '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch">'
+    var gwTableHtml = '<div id="weightNotice"></div><div style="overflow-x:auto;-webkit-overflow-scrolling:touch">'
       + '<table style="width:auto;border-collapse:collapse;font-size:13px">'
       + '<thead><tr>'
       + '<th style="text-align:left;padding:5px 4px;font-size:9px;color:var(--dim);letter-spacing:1px;border-bottom:1px solid var(--border);cursor:pointer;white-space:nowrap" onclick="sortWeight(&apos;ticker&apos;)">' + (weightSort.key==='ticker' ? (weightSort.dir>0?'&#9650;':'&#9660;')+' ' : '') + 'TICKER</th>'
@@ -12721,6 +12747,8 @@ function render() {
         if (tb) tb.innerHTML = gwB2.rows;
         var tf = document.getElementById('gwTfoot');
         if (tf) tf.innerHTML = gwB2.foot;
+        var nt = document.getElementById('weightNotice');
+        if (nt) nt.innerHTML = ratesNoticeHtml(gwNonUSD, gwFxRates);
       });
     }
     return;
