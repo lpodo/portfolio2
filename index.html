@@ -466,7 +466,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.6.20';
+var APP_VERSION = 'v1.6.21';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -8834,8 +8834,8 @@ function loadAnalyticsChartData(range, mode, groups, breakdown, baseSym, baseCod
         if (complete) dailyTotal[dk] = { t: allDatesSet[dk], v: total };
       });
       var days = Object.keys(dailyTotal).sort();
-      if (days.length < 2) { el.innerHTML = '<span>Not enough data</span>'; return; }
-      renderChart(days.map(function(d) { return dailyTotal[d].t; }), days.map(function(d) { return dailyTotal[d].v; }), '$', 'USD', 'ALL ' + breakdown.toUpperCase() + 'S');
+      if (days.length < 2) { el.innerHTML = chartNotEnoughHtml(tickerResults); return; }
+      renderChart(days.map(function(d) { return dailyTotal[d].t; }), days.map(function(d) { return dailyTotal[d].v; }), '$', 'USD', 'ALL ' + breakdown.toUpperCase() + 'S', tickerResults);
     } else {
       // One line per rubric value, normalized as % from first day.
       var groupLines = [];
@@ -9408,13 +9408,13 @@ function loadChartData(range) {
 
     var days = Object.keys(dailyMap).sort();
     if (days.length < 2) {
-      document.getElementById('chartArea').innerHTML = '<span>Not enough data</span>';
+      document.getElementById('chartArea').innerHTML = chartNotEnoughHtml(tickerResults);
       return;
     }
     var values = days.map(function(d) { return dailyMap[d].v; });
     var timestamps = days.map(function(d) { return dailyMap[d].t; });
     var chartLabel = currentPortfolio().name || '';
-    renderChart(timestamps, values, baseSym, baseCode, chartLabel);
+    renderChart(timestamps, values, baseSym, baseCode, chartLabel, tickerResults);
   });
 }
 
@@ -9684,7 +9684,86 @@ function drawPnlHistoryChart(days, rng, mode) {
     + pnlHistoryLegendHtml(s, mode);
 }
 
-function renderChart(timestamps, values, baseSym, baseCode2, label) {
+// ── Why a value chart is shorter than its period ─────────────────────────────
+// A total needs a price for every ticker, so it starts where the shortest price
+// history does. Named in the notice; the window lists every ticker whose
+// history doesn't cover the period.
+var _chartShort = null;            // { items } behind the notice on screen
+var CHART_RANGE_DAYS = { '1d':1,'5d':5,'1mo':30,'3mo':90,'6mo':180,'1y':365,'5y':1825 };
+function chartStartsLate(ts) {
+  // 5 days of slack: weekends and holidays at the edge of the period.
+  return ts > Date.now() / 1000 - (CHART_RANGE_DAYS[window.chartRange || '1mo'] || 30) * 86400 + 5 * 86400;
+}
+function chartDateLabel(ts) {
+  var d = new Date(ts * 1000);
+  return pad2(d.getUTCDate()) + '/' + pad2(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear();
+}
+// results: the loaders' [{ ticker | pos, data }]. Returns [{ ticker, from }],
+// shortest history first; from is null where no prices came at all.
+function chartShortTickers(results) {
+  var seen = {}, out = [];
+  results.forEach(function(r) {
+    var ticker = r.ticker || r.pos.ticker;
+    if (seen[ticker]) return;
+    seen[ticker] = true;
+    var pts = r.data && r.data.points;
+    var from = pts && pts.length ? pts[0].t : null;
+    if (from == null || chartStartsLate(from)) out.push({ ticker: ticker, from: from });
+  });
+  return out.sort(function(a, b) {
+    if (a.from == null || b.from == null) return (a.from == null ? 0 : 1) - (b.from == null ? 0 : 1);
+    return b.from - a.from;
+  });
+}
+// The tickers that set the chart's start: all sharing the latest first day.
+function chartShortNoticeHtml(text, items) {
+  _chartShort = { items: items };
+  var key = function(it) { return it.from == null ? '' : dateKey(it.from); };
+  var names = items.filter(function(it) { return key(it) === key(items[0]); }).map(function(it) { return it.ticker; });
+  var shown = names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '');
+  return '<div id="chartTruncNotice" onclick="openChartShortWindow()" style="font-size:10px;color:var(--red);letter-spacing:1px;padding:8px 0;text-align:center;cursor:pointer">'
+    + text + ' &mdash; ' + (items[0].from == null ? 'no prices loaded for ' : 'limited by ') + escHtml(shown) + ' &rsaquo;</div>';
+}
+function chartNotEnoughHtml(results) {
+  var items = chartShortTickers(results);
+  return items.length ? chartShortNoticeHtml('Not enough data', items) : '<span>Not enough data</span>';
+}
+function openChartShortWindow() {
+  if (!_chartShort) return;
+  var existing = document.getElementById('chartShortOverlay');
+  if (existing) existing.remove();
+  function th(label) {
+    return '<th style="text-align:left;padding:6px 8px;font-size:9px;color:var(--dim);letter-spacing:1px;font-weight:normal;border-bottom:1px solid var(--border);white-space:nowrap">' + label + '</th>';
+  }
+  var first = _chartShort.items[0].from;
+  var rows = _chartShort.items.map(function(it) {
+    var limits = it.from == null || (first != null && dateKey(it.from) === dateKey(first));
+    var td = 'padding:6px 8px;white-space:nowrap;text-align:left';
+    return '<tr>'
+      + '<td style="' + td + ';color:var(--bright)">' + escHtml(it.ticker) + '</td>'
+      + '<td style="' + td + ';color:' + (limits ? 'var(--red)' : 'var(--bright)') + '">' + (it.from == null ? 'not loaded' : chartDateLabel(it.from)) + '</td>'
+      + '<td style="' + td + ';font-size:10px;color:var(--dim)">' + escHtml(getPositionShortName({ ticker: it.ticker }) || '') + '</td>'
+      + '</tr>';
+  }).join('');
+  var overlay = document.createElement('div');
+  overlay.id = 'chartShortOverlay';
+  overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.6);z-index:500;display:flex;align-items:flex-start;justify-content:center;padding-top:60px';
+  overlay.innerHTML =
+    '<div style="background:var(--bg2);border:1px solid var(--border);padding:16px 18px;max-width:94vw;max-height:80vh;overflow:auto" onclick="event.stopPropagation()">'
+    + '<div style="display:flex;align-items:center;margin-bottom:10px">'
+    + '<div style="flex:1;font-size:9px;color:var(--dim);letter-spacing:2px">SHORT PRICE HISTORY</div>'
+    + '<button class="btn-icon" onclick="document.getElementById(\'chartShortOverlay\').remove()" style="font-size:13px;padding:2px 6px">&#10005;</button>'
+    + '</div>'
+    + '<div style="max-width:340px;font-size:11px;line-height:1.5;color:var(--dim);margin-bottom:8px">The chart starts on the first day every ticker has a price. The prices of these don&rsquo;t go back to the start of the period:</div>'
+    + '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch">'
+    + '<table style="width:auto;border-collapse:collapse;font-size:12px">'
+    + '<thead><tr>' + th('TICKER') + th('PRICES FROM') + th('NAME') + '</tr></thead><tbody>' + rows + '</tbody></table></div>'
+    + '</div>';
+  overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
+  document.body.appendChild(overlay);
+}
+
+function renderChart(timestamps, values, baseSym, baseCode2, label, results) {
   var el = document.getElementById('chartArea');
   if (!el) return;
   var W = el.offsetWidth || 340;
@@ -9746,20 +9825,8 @@ function renderChart(timestamps, values, baseSym, baseCode2, label) {
     + '<span>' + deltaLabel + '</span>'
     + '<span onclick="clearChartCacheAndReload()" title="Reload chart data" style="cursor:pointer;font-size:14px;color:var(--dim);line-height:1">&#8635;</span>'
     + '</div>';
-  var existingNotice = document.getElementById('chartTruncNotice');
-  if (existingNotice) existingNotice.remove();
-  var rangeDays = { '1d':1,'5d':5,'1mo':30,'3mo':90,'6mo':180,'1y':365,'5y':1825 };
-  var rngKey = window.chartRange || '1mo';
-  var expectedStart = Date.now()/1000 - (rangeDays[rngKey] || 30) * 86400;
-  if (timestamps[0] > expectedStart + 5 * 86400) {
-    var ds = new Date(timestamps[0] * 1000);
-    var notice = document.createElement('div');
-    notice.id = 'chartTruncNotice';
-    notice.style.cssText = 'font-size:10px;color:var(--red);letter-spacing:1px;margin-top:8px;text-align:center';
-    notice.textContent = 'Period starts ' + pad2(ds.getUTCDate()) + '/' + pad2(ds.getUTCMonth()+1) + '/' + ds.getUTCFullYear() + ' — limited by newest position';
-    el.style.minHeight = '';
-    el.appendChild(notice);
-  }
+  var short = chartStartsLate(timestamps[0]) ? chartShortTickers(results) : [];
+  if (short.length) el.insertAdjacentHTML('beforeend', chartShortNoticeHtml('Period starts ' + chartDateLabel(timestamps[0]), short));
 }
 
 
@@ -9949,8 +10016,8 @@ function loadSummaryChartData(range, mode) {
         if (complete) dailyTotal[dk] = { t: allDatesSet[dk], v: total };
       });
       var days = Object.keys(dailyTotal).sort();
-      if (days.length < 2) { document.getElementById('chartArea').innerHTML = '<span>Not enough data</span>'; return; }
-      renderChart(days.map(function(d) { return dailyTotal[d].t; }), days.map(function(d) { return dailyTotal[d].v; }), '$', 'USD', 'ALL PORTFOLIOS');
+      if (days.length < 2) { document.getElementById('chartArea').innerHTML = chartNotEnoughHtml(tickerResults); return; }
+      renderChart(days.map(function(d) { return dailyTotal[d].t; }), days.map(function(d) { return dailyTotal[d].v; }), '$', 'USD', 'ALL PORTFOLIOS', tickerResults);
     } else {
       var portLines = [];
       activePids.forEach(function(pid, pidIdx) {
