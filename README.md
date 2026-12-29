@@ -174,9 +174,9 @@ The ⇨ button moves any position to another active portfolio, preserving all fi
 
 Each position can be tagged with a **broker** — useful when the same ticker is held at multiple brokerages and needs to be tracked separately. Set on a position via the dropdown in the Add or ✎ Edit form; the list of brokers is a [dictionary](#dictionaries) like any other.
 
-**Default broker:** one entry in the dictionary is marked as default, via the ● toggle in the brokers [dictionary modal](#dictionaries). When a position has no explicit broker set, `getPositionBroker(p)` substitutes the current default at read time — so changing the default reassigns every still-default position retroactively. The first broker added to an empty dictionary auto-becomes the default.
+**Default broker:** one entry in the dictionary is marked with ● as the default: the broker a new lot starts with, in the Add form and in CSV import when the file has no `broker` column. Changing it doesn't touch lots already there. If none is marked, or the marked one is deleted, the first entry serves.
 
-**Default fallback:** if the stored default broker is later removed from the dictionary, positions referring to it fall back to the first remaining entry alphabetically. If the dictionary is empty (no brokers ever defined), positions without a `broker` field render under the literal label `default` in places that show one (e.g. aggregation subgroups).
+**No broker:** a lot may have none; it shows a dash, forms its own subgroup in the aggregation window and falls into `Other` in Analytics. Deleting a broker leaves its lots without one.
 
 Brokers feed three downstream features:
 
@@ -248,7 +248,7 @@ Source positions are unchanged — aggregation is display-only.
 - Position rows sorted by purchase date ascending (FIFO), then by id as tiebreaker. Each row carries ✎ and ✕ for editing or deleting that individual lot without leaving the modal. ✎ opens the lot's form under its subgroup — QTY, ENTRY, CURRENT (SOLD for a sold lot, its sale price), BROKER, BUY DATE and, for a sold lot, SELL DATE; while it's open the other lots' buttons and SELL are hidden. CURRENT is the ticker's price, shared by all its active lots.
 - A subtotal row appears only if the subgroup has more than one position; with a single position the subtotal is suppressed as redundant.
 
-Positions without a `broker` field land in the subgroup of the current default broker. If no brokers are defined at all, every position appears under the literal label `default`.
+Lots without a broker form the last subgroup, under a dash.
 
 **Per-broker SELL form (SELL modal only):** clicking the subgroup's SELL button reveals an inline form asking QTY (max = subgroup quantity), SELL PRICE and SELL DATE — the date has to clear the purchase date of every lot the sale closes. The sell is applied FIFO within the subgroup — the oldest positions are sold first; partial sells split the boundary position as in single-position sells. Positions in other broker subgroups are untouched.
 
@@ -264,8 +264,8 @@ Four conditions are available, combined with AND:
 
 - **PURCHASE DATE FROM** — keeps only positions bought on or after the given date. (Positions with no entry price or no purchase date are excluded by this condition.)
 - **SELL DATE FROM** — keeps only lots sold on or after the given date. It's about sales: unsold positions, and sold lots with no recorded date, are excluded.
-- **BROKER** — keeps only positions at the selected broker. (qty=0 watchlist candidates are excluded by this condition, since broker is meaningless for them.)
-- **SET** — keeps only positions whose ticker is in the chosen [global set](#global-sets).
+- **BROKER** — keeps only positions at the selected broker; **— any —** switches the condition off, **— none —** keeps the lots without a broker. (qty=0 watchlist candidates are excluded by this condition, since broker is meaningless for them.)
+- **SET** — keeps only positions whose ticker is in the chosen [global set](#global-sets). **— not applied —** switches the condition off.
 
 **APPLY** saves the filter; **RESET** clears it. The filter persists in localStorage (`pt_filter`) across sessions.
 
@@ -482,7 +482,7 @@ Two dropdowns at the top of the view drive what's shown:
 Rubric semantics:
 
 - **CATEGORY / REGION / SECTOR / ISIN** — ticker-level attributes (see [Ticker classification fields](#ticker-classification-fields)). Same ticker, same value everywhere. Fallback bucket: `Other` (or `Unknown` for ISIN).
-- **CURRENCY / TYPE / EXCHANGE / BROKER** — Currency uses the actual position currency from Yahoo Finance. Type uses the ticker's `instrumentType` (`EQUITY`, `ETF`, `INDEX`, etc.). Exchange uses the ticker's `exchangeName`. Broker is position-level and falls back to the current default broker when empty (see [Brokers](#brokers)). Fallback bucket: `Other`.
+- **CURRENCY / TYPE / EXCHANGE / BROKER** — Currency uses the actual position currency from Yahoo Finance. Type uses the ticker's `instrumentType` (`EQUITY`, `ETF`, `INDEX`, etc.). Exchange uses the ticker's `exchangeName`. Broker is position-level (see [Brokers](#brokers)). Fallback bucket: `Other`.
 - The ISIN rubric groups by **country code** — the first two characters of the ISIN (e.g. `US`, `NL`, `GB`). Positions whose ticker has no known ISIN — including all non-securities (indices, currencies, etc.) — fall into `Unknown`.
 
 Subviews:
@@ -510,7 +510,7 @@ For ISIN, overwriting or clearing an existing value triggers a confirmation dial
 
 #### Dictionaries
 
-Every dictionary — categories, regions, sectors, groups, brokers, cash categories — opens in the same window from any field that uses it, for choosing and managing alike: tapping a value picks it and closes the window, the current one is green, and the first row, **— none —**, clears the field. No separate Settings panel: a dictionary is edited where its values are chosen.
+Every dictionary — categories, regions, sectors, groups, brokers, cash categories — opens in the same window from any field that uses it, for choosing and managing alike: tapping a value picks it and closes the window, the current one is green, and the first row, **— none —**, clears the field. No separate Settings panel: a dictionary is edited where its values are assigned. The [filter](#filters) only searches by broker, so there the window is a plain list to choose from.
 
 The window lists each value with a count of how many tickers (or positions, or cash entries) currently use it, and a field to add a new one (it isn't picked automatically). Deleting a value that's in use asks for confirmation naming the count, then clears it from everything holding it. In the brokers dictionary ● marks the default broker; tap another broker's ● to change it.
 
@@ -580,7 +580,7 @@ What drops out where:
 Fields:
 
 - **⟲ history** — every lot of the ticker across your stock portfolios, live and realized, in one window (see [Ticker history](#ticker-history)). Shown for stocks and ETFs in every context, watchlists and realized included.
-- **BROKER** — the broker tagged on this lot, or the current default if none is set (see [Brokers](#brokers)). For an aggregation, the shared broker or a dim count like `2 brokers`.
+- **BROKER** — the broker tagged on this lot (see [Brokers](#brokers)). For an aggregation, the shared broker or a dim count like `2 brokers`, in which having none counts as one more.
 - **×N** — the number of lots: opens the [aggregation detail modal](#aggregation-detail-modal) with their dates, prices and per-lot ✎ / ✕. ×1 on a single lot shows just that lot. In cross-portfolio views it's the only action, read-only. Not shown for watchlist entries (qty 0) in regular portfolios.
 - **BUY** — opens the Add form pre-filled for a top-up: same ticker, broker and ISIN, today's date, and the current price as the entry, leaving only the quantity to type. The ticker field also offers every symbol already held as suggestions, which saves retyping things like `PHYS-U.TO`. The price is the ticker's market price, never a sold lot's sale price. In a watchlist or realized portfolio, which take no purchases, BUY (stocks and ETFs only) first asks for a regular portfolio — the same menu as ⇨, skipped when there's only one — then opens it with the form filled in.
 - **SELL** — opens the lots with a SELL per broker subgroup, where the one to sell from is chosen. A sold lot shows **⊟ TO REALIZED** instead, moving it — or every sold lot of an aggregation — to a realized portfolio.
@@ -775,7 +775,7 @@ A **TOTAL** row at the bottom shows the net balance, converted to the portfolio 
 
 ### Import
 
-The **↑ Import CSV** button in the Add form bulk-imports positions from a CSV file. Each ticker is validated against Yahoo Finance and receives the correct currency and shortName. Supports comma and semicolon delimiters; `current`, `sold` and `sellDate` (`YYYY-MM-DD`) columns are optional. Analytics fields (category/region/sector) are inherited automatically if the ticker already exists elsewhere.
+The **↑ Import CSV** button in the Add form bulk-imports positions from a CSV file. Each ticker is validated against Yahoo Finance and receives the correct currency and shortName. Supports comma and semicolon delimiters; `current`, `sold`, `sellDate` (`YYYY-MM-DD`) and `broker` columns are optional. With a `broker` column each lot gets the broker in its row, an empty cell meaning none; a name not in the [brokers](#brokers) dictionary is added to it. Without the column, lots get the default broker. Analytics fields (category/region/sector) are inherited automatically if the ticker already exists elsewhere.
 
 Minimal format:
 
@@ -788,16 +788,16 @@ MU,5,80.00
 Full format:
 
 ```
-ticker,qty,entry,current,sold,sellDate
-NVDA,10,500.00,,,
-MU,5,80.00,95.00,true,2026-03-14
+ticker,qty,entry,current,sold,sellDate,broker
+NVDA,10,500.00,,,,ETrade
+MU,5,80.00,95.00,true,2026-03-14,IB
 ```
 
 ### Export
 
-The **↓ Export CSV** button in the Add form exports all non-sold positions of the current portfolio to a CSV file (`{name}_pl.csv`). Includes columns: `ticker`, `qty`, `entry`, `current`, `pnl`, `pnl_pct`, `category`, `region`, `sector`, `currency`. Useful for pasting into Excel or any spreadsheet tool.
+The **↓ Export CSV** button in the Add form exports all non-sold positions of the current portfolio to a CSV file (`{name}_pl.csv`). Includes columns: `ticker`, `qty`, `entry`, `current`, `pnl`, `pnl_pct`, `weight`, `broker`, `category`, `region`, `sector`, `currency`. A ticker's lots are one line per broker. Useful for pasting into Excel or any spreadsheet tool.
 
-[ALL POSITIONS](#all-positions) and pinned [global sets](#global-sets) export the same way, from the bar under the table — the union rather than one portfolio, aggregated so a ticker held in several places is one line, with a `portfolio` column naming where it came from and a weight column giving its share of the whole.
+[ALL POSITIONS](#all-positions) and pinned [global sets](#global-sets) export the same way, from the bar under the table — the union rather than one portfolio, aggregated so a ticker held in several portfolios is one line per broker, its weight being the share of the whole.
 
 ## Backup & Restore
 
@@ -824,6 +824,7 @@ Backup format:
   "cashCatDict": ["Salary", "Dividend", ...],
   "brokerDict": ["ETrade", "IB", ...],
   "defaultBroker": "ETrade",
+  "brokersAssigned": true,
   "allPositionSets": [ ... ],
   "flagDefs": [ ... ]
 }
@@ -1067,7 +1068,7 @@ Fields:
 - `qty` — number of shares. `qty=0` is allowed for watchlist candidates. P&L $ shows `—`, P&L % is calculated if entry > 0. Entry=0 is allowed only when qty=0 (pure price tracking). Excluded from WEIGHTS and Analytics totals.
 - `entry` — buy price per share.
 - `purchaseDate` — ISO `YYYY-MM-DD` (local timezone). Optional; defaults to today on add. Used for FIFO ordering inside the aggregation detail modal, the purchase-date filter, and display in the [Expanded Row](#expanded-row).
-- `broker` — explicit broker tag for this lot. Optional; when absent, `getPositionBroker(p)` resolves to the current default broker at read time. See [Brokers](#brokers).
+- `broker` — the lot's broker. Optional; absent means none. See [Brokers](#brokers).
 - `sold` — marks the lot as closed. A sold lot carries `sellPrice` and `sellCurrency` (frozen at sale), and `sellDate` (ISO `YYYY-MM-DD`; absent on lots sold before it was recorded); its price is not refreshed.
 
 Everything else a position used to carry — `current`, `currency`, `shortName`, `instrumentType`, `exchangeName`, `marketState`, `priceType`, `regularMarketPrice`, `previousClose`, plus `category` / `region` / `sector` / `isin` / `note` / `alerts` — is ticker-level and lives in the [Ticker data registry](#ticker-data-registry).
@@ -1174,7 +1175,8 @@ Primary on-device storage:
 - `pt_sec_dict` — SECTOR dictionary
 - `pt_grp_dict` — GROUP dictionary
 - `pt_broker_dict` — BROKER dictionary
-- `pt_default_broker` — default broker name (used by `getPositionBroker` when a position has no explicit `broker`); falls back to the first dict entry if the stored value is missing
+- `pt_default_broker` — default broker name, preselected for new lots; falls back to the first dict entry if the stored value is missing
+- `pt_brokers_assigned` — set once lots without a broker have been given the default one; travels with the cloud record and backups as `brokersAssigned`, and data without it goes through that step when loaded
 - `pt_agg` — aggregation mode
 - `pt_cloud_backend` — cloud storage backend: `jsonbin` (default) or `kv`
 - `pt_jbkey` — JSONBin master key
@@ -1188,7 +1190,7 @@ Primary on-device storage:
 - `pt_current_mode` — current column mode: `cur` (Current) or `reg` (Reg.Price); default `cur`
 - `pt_weight_name_mode` — WEIGHTS last column: `name` or `group`; default `name`
 - `pt_analytics_subview` — Analytics subview: `pnl` / `market` / `chart` / `weights`; default `weights`
-- `pt_filter` — global position filter: `{ purchaseDateFrom?, sellDateFrom?, broker?, setId? }`; absent when no filter is set (see [Filters](#filters))
+- `pt_filter` — global position filter: `{ purchaseDateFrom?, sellDateFrom?, broker?, setId? }` (`broker` is `__none__` for lots without one); absent when no filter is set (see [Filters](#filters))
 - `pt_all_sets` — [global sets](#global-sets), including their pinned flag; also cloud-synced
 - `pt_flags` — [attention flag](#flags) definitions (`{ id, name, icon }`); also cloud-synced
 - `pt_chart_set_{portfolioId}` — currently selected set in the Chart view (a set ID or the string `portfolio` for PORTFOLIO mode)

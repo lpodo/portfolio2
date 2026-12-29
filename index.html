@@ -466,7 +466,7 @@
 // App version, shown bottom-left. Bump on every index.html deploy — this is
 // what the version stamp displays, so a stale stamp after deploy means you're
 // seeing a cached index.html. Independent of sw.js CACHE (different role).
-var APP_VERSION = 'v1.6.14';
+var APP_VERSION = 'v1.6.20';
 // Live status of the two data sources, shown in the bottom-left label.
 // backendOk: last non-cloud backend request (price/fx/isin) succeeded.
 //   Starts true (optimistic — no request made yet). Set by fetchPrice etc.
@@ -919,9 +919,8 @@ try { var _ws = JSON.parse(localStorage.getItem('pt_wl_sort')); if (_ws) { watch
 
 
 
-// Broker helpers. Default broker is canonical when pos.broker is missing.
-// If the stored _defaultBroker is no longer in the dict (e.g. deleted),
-// fall back to the first dict entry so positions never lose their group.
+// The broker a new lot starts with (see getDefaultBroker). Lots already there
+// aren't affected.
 function setDefaultBroker(broker) {
   if (!broker || brokerDict.indexOf(broker) === -1) return;
   _defaultBroker = broker;
@@ -962,6 +961,7 @@ function openDictField(field) {
 
 // Every pick-and-manage list opens with a line above its first row, and where
 // nothing is a valid choice, that row is this one. A field left so shows a dash.
+// The filter has words of its own: see filterBrokerLabel and FILTER_NO_SET.
 var PICK_NONE = '&mdash; none &mdash;';
 function pickListHtml(rowsHtml) { return '<div style="border-top:1px solid var(--border)">' + rowsHtml + '</div>'; }
 
@@ -3159,6 +3159,7 @@ function backupData() {
     allPositionSets: allPositionSets, flagDefs: flagDefs,
     brokerDict: brokerDict,
     defaultBroker: _defaultBroker || null,
+    brokersAssigned: _brokersAssigned,
     tickerData: tickerData,
     alerts: alertsCloudPayload()
   };
@@ -3508,6 +3509,8 @@ function restoreData(event) {
       stripMigratedFieldsFromPositions();
       stripNullPositionFields();
       stripTradeFieldsFromZeroQty();
+      _brokersAssigned = !!data.brokersAssigned;
+      assignMissingBrokers();
       migrateAlertsToOwnStore();
       saveTickerDataLS();
       saveDicts();
@@ -3648,7 +3651,7 @@ function cloudSave() {
 }
 
 function _doCloudSave(key, binId) {
-  var plainObj = { portfolios: portfolios, bondsDb: getBondsDb(), bondPortfolios: getBondPortfolios(), cashPortfolios: getCashPortfolios(), catDict: catDict, regDict: regDict, secDict: secDict, grpDict: grpDict, cashCatDict: cashCatDict, allPositionSets: allPositionSets, flagDefs: flagDefs, brokerDict: brokerDict, defaultBroker: _defaultBroker || null, tickerData: tickerData };
+  var plainObj = { portfolios: portfolios, bondsDb: getBondsDb(), bondPortfolios: getBondPortfolios(), cashPortfolios: getCashPortfolios(), catDict: catDict, regDict: regDict, secDict: secDict, grpDict: grpDict, cashCatDict: cashCatDict, allPositionSets: allPositionSets, flagDefs: flagDefs, brokerDict: brokerDict, defaultBroker: _defaultBroker || null, brokersAssigned: _brokersAssigned, tickerData: tickerData };
   var plaintext = JSON.stringify(plainObj);
   var encKey = getEncKey();
 
@@ -3777,6 +3780,8 @@ function cloudLoadKV(callback) {
           stripMigratedFieldsFromPositions();
           stripNullPositionFields();
           stripTradeFieldsFromZeroQty();
+          _brokersAssigned = !!data.brokersAssigned;
+          assignMissingBrokers();
           migrateAlertsToOwnStore();
           saveTickerDataLS();
           saveDicts();
@@ -3816,7 +3821,7 @@ function cloudSaveKV() {
   var token = getToken();
   var kvKey = getKvKey();
   if (!baseUrl || !kvKey) return;
-  var payload = { portfolios: portfolios, bondsDb: getBondsDb(), bondPortfolios: getBondPortfolios(), cashPortfolios: getCashPortfolios(), catDict: catDict, regDict: regDict, secDict: secDict, grpDict: grpDict, cashCatDict: cashCatDict, allPositionSets: allPositionSets, flagDefs: flagDefs, brokerDict: brokerDict, defaultBroker: _defaultBroker || null, tickerData: tickerData };
+  var payload = { portfolios: portfolios, bondsDb: getBondsDb(), bondPortfolios: getBondPortfolios(), cashPortfolios: getCashPortfolios(), catDict: catDict, regDict: regDict, secDict: secDict, grpDict: grpDict, cashCatDict: cashCatDict, allPositionSets: allPositionSets, flagDefs: flagDefs, brokerDict: brokerDict, defaultBroker: _defaultBroker || null, brokersAssigned: _brokersAssigned, tickerData: tickerData };
   var encKey = getEncKey();
   function doSave(body) {
     fetch(baseUrl + '/api/kv', {
@@ -4029,6 +4034,8 @@ function cloudLoad(callback) {
         stripMigratedFieldsFromPositions();
         stripNullPositionFields();
         stripTradeFieldsFromZeroQty();
+        _brokersAssigned = !!data.brokersAssigned;
+        assignMissingBrokers();
         migrateAlertsToOwnStore();
         saveTickerDataLS();
         saveDicts();
@@ -4235,9 +4242,7 @@ function addPosition() {
   var dateRaw = (document.getElementById('fDate').value || '').trim();
   var purchaseDate = dateRaw || null; // null if user cleared the field
   // Broker: hidden input from buildDictSelectHtml('broAdd',...). Empty
-  // means user explicitly chose "(not set)" or no brokers exist yet —
-  // either way we store as null and let getPositionBroker() substitute
-  // the current default at read time.
+  // means "— none —" was chosen or no brokers exist yet: the lot has none.
   var brokerInput = document.getElementById('addBroker');
   var broker = brokerInput ? (brokerInput.value.trim() || null) : null;
   if (!ticker) { document.getElementById('addErr').textContent = 'Enter ticker'; return; }
@@ -4781,9 +4786,11 @@ function dictKeyForField(field) {
 
 // One window to choose a value and to manage the dictionary it comes from.
 // `pick` is where the value goes: get() returns the current one, set(v) takes
-// the choice ('' for none). `forWhat` names it in the heading.
+// the choice ('' for none). `forWhat` names it in the heading. A dictionary is
+// managed where its values are assigned; where they're only searched by — the
+// filter — pick.chooseOnly leaves just the names.
 var _dictPick = null;
-// Set when values were cleared or the default changed under the views behind.
+// Set when values were cleared under the views behind.
 // Only then does closing redraw them: a redraw drops what's typed in a form.
 var _dictDirty = false;
 var _dictRows = [];
@@ -4844,26 +4851,36 @@ function dictUsageCount(key, value) {
   }
   return n;
 }
+function dictUsageText(field, n) {
+  var kind = DICT_META[field].kind;
+  return n + (kind === 'broker' ? (n === 1 ? ' lot' : ' lots')
+    : kind === 'cash' ? (n === 1 ? ' entry' : ' entries')
+    : (n === 1 ? ' ticker' : ' tickers'));
+}
 function renderDictManageModal() {
   var body = document.getElementById('dictManageBody');
   if (!body) return;
   var field = window._dictManageField;
   var dict = DICT_META[field].dict();
   var kind = DICT_META[field].kind;
+  var chooseOnly = !!(_dictPick && _dictPick.chooseOnly);
   var cur = (_dictPick && _dictPick.get()) || '';
-  // A value in use but missing from the dictionary still gets its row.
-  _dictRows = [''].concat(cur && dict.indexOf(cur) === -1 ? [cur] : [], dict);
+  // The first row leaves the field empty; searching, that's any broker, and
+  // lots without one are a choice of their own. A value in use but missing from
+  // the dictionary still gets its row.
+  _dictRows = (chooseOnly ? ['', FILTER_NO_BROKER] : ['']).concat(dict);
+  if (_dictRows.indexOf(cur) === -1) _dictRows.push(cur);
   var html = pickListHtml(_dictRows.map(function(v, i) {
-    var name = '<div onclick="pickDictRow(' + i + ')" style="flex:1;min-width:0;cursor:pointer;padding:11px 0;font-size:12px;color:' + (v === cur ? 'var(--green)' : v ? 'var(--bright)' : 'var(--dim)') + '">';
+    var name = '<div onclick="pickDictRow(' + i + ')" style="flex:1;min-width:0;cursor:pointer;padding:11px 0;font-size:12px;color:' + (v === cur ? 'var(--green)' : v && v !== FILTER_NO_BROKER ? 'var(--bright)' : 'var(--dim)') + '">';
+    if (chooseOnly) return '<div style="display:flex;border-bottom:1px solid var(--border)">' + name + filterBrokerLabel(v) + '</div></div>';
     if (!v) return '<div style="display:flex;border-bottom:1px solid var(--border)">' + name + PICK_NONE + '</div></div>';
     var used = dictUsageCount(field, v);
-    var noun = kind === 'ticker' ? ' ticker' : ' use';
     var isDefault = kind === 'broker' && getDefaultBroker() === v;
     var arg = '&apos;' + v.replace(/&/g, '&amp;').replace(/'/g, "\\'").replace(/"/g, '&quot;') + '&apos;';
     return '<div style="display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border)">'
       + name + dictValueHtml(v)
       + (isDefault ? ' <span style="color:var(--green);font-size:9px;letter-spacing:1px">DEFAULT</span>' : '')
-      + ' <span style="color:var(--dim);font-size:10px">' + used + noun + (used === 1 ? '' : 's') + '</span></div>'
+      + ' <span style="color:var(--dim);font-size:10px">' + dictUsageText(field, used) + '</span></div>'
       + (kind === 'broker'
           // The current default can't be switched off, only replaced: with none
           // set the first broker would stand in for it anyway.
@@ -4872,7 +4889,7 @@ function renderDictManageModal() {
       + '<button class="btn-icon" onclick="confirmDeleteDictValue(' + arg + ')" style="font-size:13px;padding:4px 7px;color:var(--red)">&#10005;</button>'
       + '</div>';
   }).join(''));
-  html += '<div style="display:flex;gap:6px;margin-top:12px">'
+  if (!chooseOnly) html += '<div style="display:flex;gap:6px;margin-top:12px">'
     + '<input type="text" id="dictNewValue" placeholder="new value" autocomplete="off" onkeydown="if(event.key===&apos;Enter&apos;)addDictValue()" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:11px;padding:5px 7px;outline:none">'
     + '<button onclick="addDictValue()" class="btn btn-green" style="padding:5px 12px;font-size:11px">ADD</button>'
     + '</div>';
@@ -4880,7 +4897,6 @@ function renderDictManageModal() {
 }
 function pickDefaultBrokerFromModal(v) {
   setDefaultBroker(v);
-  _dictDirty = true;
   renderDictManageModal();
   save();
 }
@@ -4900,8 +4916,8 @@ function confirmDeleteDictValue(value) {
   var field = window._dictManageField;
   var used = dictUsageCount(field, value);
   var msg = 'Delete "' + value + '"?';
-  // Deleting reaches past the dictionary into the tickers using it.
-  if (used) msg += '\n\nIt will be cleared from ' + used + (used === 1 ? ' ticker.' : ' tickers.');
+  // Deleting reaches past the dictionary into whatever uses it.
+  if (used) msg += '\n\nIt will be cleared from ' + dictUsageText(field, used) + '.';
   if (!confirm(msg)) return;
   var meta = DICT_META[field];
   var dict = meta.dict();
@@ -4921,7 +4937,7 @@ function confirmDeleteDictValue(value) {
         if (pos.broker === value) pos.broker = null;
       });
     });
-    if (_defaultBroker === value) setDefaultBroker(null);
+    if (_defaultBroker === value) _defaultBroker = null;
     savePortfolios();
   } else if (meta.kind === 'cash') {
     Object.keys(cashPortfolios || {}).forEach(function(cid) {
@@ -4997,7 +5013,8 @@ function refreshKnownTickersList() {
 function buyMoreOf(id) {
   var pos = positions.find(function(p) { return p.id === id; });
   if (!pos) return;
-  // Same broker as the lot being topped up, which is nearly always right.
+  // Same broker as the lot being topped up, which is nearly always right; the
+  // default if it has none.
   fillBuyForm(pos.ticker, pos.broker);
 }
 
@@ -5035,7 +5052,7 @@ function fillBuyForm(ticker, broker) {
   if (isinEl) isinEl.value = '';
   tryAutofillIsinInAddForm();
 
-  if (broker) setDictField('broAdd', broker);
+  setDictField('broAdd', broker || getDefaultBroker());
 
   // The form sits above the table; bring it into view before focusing, or the
   // keyboard opens over a field the user can't see.
@@ -5474,7 +5491,7 @@ function buildExpandedInner(p) {
     purchaseParts = lotActionsHtml(p, null);
   } else if (isSecurity) {
     // Dates are in the ×N window, one click away.
-    purchaseParts = '<span style="white-space:nowrap"><span style="opacity:0.6">BROKER</span> <span style="color:var(--bright)">' + (getPositionBrokerDisplay(p) || '\u2014') + '</span></span>'
+    purchaseParts = '<span style="white-space:nowrap"><span style="opacity:0.6">BROKER</span> <span style="color:var(--bright)">' + (getPositionBroker(p) || '\u2014') + '</span></span>'
       + lotActionsHtml(p, null)
       + calcLinkHtml(p);
   }
@@ -5531,14 +5548,13 @@ function buildExpandedInnerAgg(p, group) {
   // same rule as buildExpandedInner. All positions in the agg share the
   // same ticker so any one of them determines the security kind.
   var isSecurity = isRealSecurity(p) || p.sold;
+  // No broker counts as one more, as it does in the ×N window's groups.
   var brokerSet = {};
-  group.forEach(function(g) {
-    brokerSet[getPositionBroker(g) || 'default'] = true;
-  });
+  group.forEach(function(g) { brokerSet[getPositionBroker(g) || ''] = true; });
   var brokerKeys = Object.keys(brokerSet);
-  var brokerValueHtml = brokerKeys.length === 1
-    ? '<span style="color:var(--bright)">' + brokerKeys[0] + '</span>'
-    : '<span style="color:var(--dim)">' + brokerKeys.length + ' brokers</span>';
+  var brokerValueHtml = brokerKeys.length > 1
+    ? '<span style="color:var(--dim)">' + brokerKeys.length + ' brokers</span>'
+    : '<span style="color:var(--bright)">' + (brokerKeys[0] ? escHtml(brokerKeys[0]) : '&mdash;') + '</span>';
   var isinRaw = getTickerIsin(p.ticker);
   var isinDisplay = isKnownIsin(isinRaw) ? isinRaw : '—';
   // Same split as a single position: how it was bought, then what it is.
@@ -7101,19 +7117,15 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
   if (!allPositions.length) return;
   var editing = aggIsAll ? null : _aggEditLot;
 
-  // Group by broker. getPositionBroker substitutes default for empty pos.broker
-  // so positions without explicit broker land in the default's subgroup. If
-  // no brokers are defined yet (brokerDict empty), all positions land under
-  // the literal label "default" — semantically they all belong to the same
-  // implicit-default broker, just not named yet.
+  // Group by broker, alphabetically; lots without one come last, under a dash.
   var brokerGroups = {};
   allPositions.forEach(function(p) {
-    var b = getPositionBroker(p) || 'default';
+    var b = getPositionBroker(p) || '';
     if (!brokerGroups[b]) brokerGroups[b] = [];
     brokerGroups[b].push(p);
   });
-  // Alphabetical broker order; 'default' (no broker defined yet) sorts naturally.
   var brokerKeys = Object.keys(brokerGroups).sort(function(a, b) {
+    if (!a !== !b) return a ? -1 : 1;
     return a.localeCompare(b);
   });
 
@@ -7246,7 +7258,7 @@ function showAggDetail(ticker, soldFlag, curCode, lotId, forSell) {
     // Wrap BROKER + name in one span so flex space-between can't split them.
     var brokerLabel = '<span>'
                     + '<span style="font-size:9px;color:var(--dim);letter-spacing:2px">BROKER&nbsp;</span>'
-                    + '<span style="font-size:11px;color:var(--bright);letter-spacing:1px;font-weight:bold">' + bd.broker.replace(/&/g,'&amp;') + '</span>'
+                    + '<span style="font-size:11px;color:var(--bright);letter-spacing:1px;font-weight:bold">' + (bd.broker ? escHtml(bd.broker) : '&mdash;') + '</span>'
                     + '</span>';
     return '<div style="margin-top:14px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center;padding:0 8px">'
@@ -7346,7 +7358,7 @@ function showAggSellForm(brokerIndex) {
   });
   // Populate form with this broker's context
   var labelEl = document.getElementById('aggSellFormBroker');
-  if (labelEl) labelEl.textContent = bd.broker;
+  if (labelEl) labelEl.textContent = bd.broker || '\u2014';
   var maxEl = document.getElementById('aggSellMax');
   if (maxEl) maxEl.textContent = bd.qty;
   // Pre-fill qty with broker total and price with broker current (mirrors
@@ -7403,8 +7415,7 @@ function confirmAggSell() {
   // Re-collect and re-sort group from current state (positions may have changed)
   var group = positions.filter(function(p) {
     if (p.ticker !== ticker || p.sold || !(p.qty > 0)) return false;
-    var pb = getPositionBroker(p) || 'default';
-    return pb === broker;
+    return (getPositionBroker(p) || '') === broker;
   });
   if (!group.length) { closeAggDetailModal(); return; }
   group.sort(function(a, b) {
@@ -7641,7 +7652,7 @@ function renderPositionSetsModal() {
       + '<div style="margin-bottom:18px">' + pickListHtml(plainRow('portfolio', 'PORTFOLIO', ownedCount + (ownedCount === 1 ? ' ticker' : ' tickers'))) + '</div>';
   }
   // The filter can do without a set.
-  var noneRowHtml = window._setsPickFor === 'filter' ? plainRow('', PICK_NONE, '') : '';
+  var noneRowHtml = window._setsPickFor === 'filter' ? plainRow('', FILTER_NO_SET, '') : '';
 
   var setsListHtml = sets.length === 0 && editing !== '_new'
     ? '<div style="font-size:11px;color:var(--dim);padding:14px 0;text-align:center">No sets yet</div>'
@@ -8240,15 +8251,14 @@ function closeAnalyticsDetailModal() {
 // shows that position's native currency for ENTRY/CURRENT/P&L.
 function showAnalyticsDetail(rubric, value) {
   if (!_analyticsCtx || !_analyticsCtx.posns) return;
-  // Re-derive group using the same key logic as buildAnalyticsView so
-  // missing-broker positions follow the "default" substitution, etc.
+  // Re-derive the group with the same key logic as buildAnalyticsView.
   var group = _analyticsCtx.posns.filter(function(p) {
     if (!p.qty || p.qty <= 0) return false;
     var key;
     if (rubric === 'currency') {
       key = getPositionCurrencyCode(p) || 'Other';
     } else if (rubric === 'broker') {
-      key = getPositionBroker(p) || 'default';
+      key = getPositionBroker(p) || 'Other';
     } else if (rubric === 'exchange') {
       key = getPositionExchange(p) || 'Other';
     } else if (rubric === 'type') {
@@ -8412,7 +8422,7 @@ function buildAnalyticsView(posns, baseSym, baseCode, fxMap, isSummary) {
     if (breakdown === 'currency') {
       key = getPositionCurrencyCode(p) || 'Other';
     } else if (breakdown === 'broker') {
-      key = getPositionBroker(p) || 'default';
+      key = getPositionBroker(p) || 'Other';
     } else if (breakdown === 'exchange') {
       // Yahoo returns fullExchangeName in worker's /api/quote response.
       // Missing (sold positions never refreshed, or added before this field
@@ -8931,9 +8941,8 @@ function exportAllPositionsCsv(realized) {
   var raw = realized ? getRealizedAllPositions() : getMainContextPositions();
   if (!raw.length) { alert('Nothing to export'); return; }
   // Aggregated the same way the views are: a ticker held in several portfolios
-  // is one line, not one per lot. The `portfolio` column then names all the
-  // portfolios that lot came from.
-  var entries = aggregatePositions(raw);
+  // is one line, not one per lot — but a line per broker.
+  var entries = aggregatePositions(raw, true);
 
   var needed = {};
   entries.forEach(function(e) {
@@ -8953,7 +8962,7 @@ function exportAllPositionsCsv(realized) {
       totalUSD += pos.qty * cur * (c === 'USD' ? 1 : (rates[c] || 1));
     });
 
-    var rows = [['ticker','qty','entry','current','pnl','pnl_pct','weight','category','region','sector','currency']];
+    var rows = [['ticker','qty','entry','current','pnl','pnl_pct','weight','broker','category','region','sector','currency']];
     entries.forEach(function(e) {
       var pos = e.pos;
       var cur = realized ? pos.sellPrice : getPositionCurrent(pos);
@@ -8971,6 +8980,7 @@ function exportAllPositionsCsv(realized) {
         pnl,
         pnlPct,
         wt,
+        getPositionBroker(pos) || '',
         getTickerAttr(pos.ticker, 'category') || '',
         getTickerAttr(pos.ticker, 'region') || '',
         getTickerAttr(pos.ticker, 'sector') || '',
@@ -9014,12 +9024,13 @@ function exportPositionsCsv() {
   // Weight is a share of the portfolio, so the total comes first. Within one
   // portfolio the currency is usually uniform, so no rates are needed here.
   var totalVal = 0;
-  aggregatePositions(live).forEach(function(e) {
+  var entries = aggregatePositions(live, true);  // a line per ticker and broker
+  entries.forEach(function(e) {
     var c = getPositionCurrent(e.pos);
     if (c !== null && e.pos.qty > 0) totalVal += e.pos.qty * c;
   });
-  var rows = [['ticker','qty','entry','current','pnl','pnl_pct','weight','category','region','sector','currency']];
-  aggregatePositions(live).forEach(function(e) {
+  var rows = [['ticker','qty','entry','current','pnl','pnl_pct','weight','broker','category','region','sector','currency']];
+  entries.forEach(function(e) {
     var pos = e.pos;
     var pcur = getPositionCurrent(pos);
     var pnl = (pcur !== null && pos.qty > 0) ? ((pcur - pos.entry) * pos.qty).toFixed(2) : '';
@@ -9033,6 +9044,7 @@ function exportPositionsCsv() {
       pnl,
       pnlPct,
       wt,
+      getPositionBroker(pos) || '',
       getTickerAttr(pos.ticker, 'category') || '',
       getTickerAttr(pos.ticker, 'region') || '',
       getTickerAttr(pos.ticker, 'sector') || '',
@@ -9060,25 +9072,51 @@ function openPositionCsvImport() {
   inp.click();
 }
 
+// Splits a CSV line into cells, reading quoted ones as csvCell writes them.
+function csvSplit(line, delim) {
+  var out = [], cell = '', quoted = false;
+  for (var i = 0; i < line.length; i++) {
+    var ch = line.charAt(i);
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (line.charAt(i + 1) === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (ch === '"' && !cell.trim()) { quoted = true; cell = ''; }
+    else if (ch === delim) { out.push(cell.trim()); cell = ''; }
+    else cell += ch;
+  }
+  out.push(cell.trim());
+  return out;
+}
+
+// A broker as the dictionary spells it, whatever the letter case in the file; a
+// name it doesn't have comes back as is.
+function knownBrokerName(name) {
+  var low = name.toLowerCase();
+  for (var i = 0; i < brokerDict.length; i++) if (brokerDict[i].toLowerCase() === low) return brokerDict[i];
+  return name;
+}
+
 function processPositionCsv(text) {
   var lines = text.trim().split(/\r?\n/);
   if (lines.length < 2) { alert('CSV must have a header row and at least one data row'); return; }
   var delim = lines[0].indexOf(';') !== -1 ? ';' : ',';
-  var header = lines[0].split(delim).map(function(h) { return h.trim().toLowerCase(); });
+  var header = csvSplit(lines[0], delim).map(function(h) { return h.toLowerCase(); });
   var tickerIdx = header.indexOf('ticker');
   var qtyIdx    = header.indexOf('qty');
   var entryIdx  = header.indexOf('entry');
   var curIdx    = header.indexOf('current');
   var soldIdx   = header.indexOf('sold');
   var sellDateIdx = header.indexOf('selldate'); // optional, YYYY-MM-DD
+  var brokerIdx = header.indexOf('broker');
   if (tickerIdx === -1 || qtyIdx === -1 || entryIdx === -1) {
-    alert('CSV must have columns: ticker, qty, entry (current, sold and sellDate are optional)'); return;
+    alert('CSV must have columns: ticker, qty, entry (current, sold, sellDate and broker are optional)'); return;
   }
   var rows = [];
   for (var i = 1; i < lines.length; i++) {
     var line = lines[i].trim();
     if (!line) continue;
-    var cols = line.split(delim).map(function(c) { return c.trim(); });
+    var cols = csvSplit(line, delim);
     var ticker = (cols[tickerIdx] || '').toUpperCase();
     var qty    = parseFloat(cols[qtyIdx]);
     var entry  = parseFloat(cols[entryIdx]);
@@ -9087,7 +9125,10 @@ function processPositionCsv(text) {
     var sold    = (soldIdx !== -1 && cols[soldIdx]) ? (cols[soldIdx].toLowerCase() === 'true') : false;
     var sellDateRaw = (sellDateIdx !== -1 && cols[sellDateIdx]) ? cols[sellDateIdx].trim() : '';
     var sellDate = /^\d{4}-\d{2}-\d{2}$/.test(sellDateRaw) ? sellDateRaw : null;
-    rows.push({ ticker: ticker, qty: qty, entry: entry, current: current, sold: sold, sellDate: sellDate });
+    // With a broker column the file decides, an empty cell meaning none; without
+    // one the lot starts with the default, as in the Add form.
+    var broker = brokerIdx === -1 ? getDefaultBroker() : cols[brokerIdx];
+    rows.push({ ticker: ticker, qty: qty, entry: entry, current: current, sold: sold, sellDate: sellDate, broker: broker });
   }
   if (!rows.length) { alert('No valid rows found in CSV'); return; }
 
@@ -9095,7 +9136,7 @@ function processPositionCsv(text) {
   var token = getToken();
   if (!baseUrl) { alert('Backend URL not set in Settings'); return; }
 
-  var added = 0, errors = [];
+  var added = 0, errors = [], newBrokers = [];
   var pending = rows.length;
 
   rows.forEach(function(row) {
@@ -9119,6 +9160,10 @@ function processPositionCsv(text) {
             qty: row.qty,
             entry: row.entry
           };
+          if (row.qty > 0 && row.broker) {
+            pos.broker = knownBrokerName(row.broker);
+            if (brokerDict.indexOf(pos.broker) === -1) { addToDict(brokerDict, pos.broker); newBrokers.push(pos.broker); }
+          }
           if (d.shortName) setTickerMeta(row.ticker, 'shortName', d.shortName);
           if (d.instrumentType) setTickerMeta(row.ticker, 'instrumentType', d.instrumentType);
           if (d.exchangeName) setTickerMeta(row.ticker, 'exchangeName', d.exchangeName);
@@ -9141,9 +9186,11 @@ function processPositionCsv(text) {
       .finally(function() {
         pending--;
         if (pending === 0) {
+          if (newBrokers.length) saveDicts();
           save();
           render();
           var msg = added + ' position(s) imported';
+          if (newBrokers.length) msg += '\n\nNew brokers: ' + newBrokers.join(', ');
           if (errors.length) msg += '\n\nFailed:\n' + errors.join('\n');
           alert(msg);
         }
@@ -10113,8 +10160,8 @@ function setAggregated(on) {
   render();
 }
 
-// The filter's BROKER and SET: a trigger showing the choice, opening the same
-// window that manages the brokers or the sets.
+// The filter's BROKER and SET: a trigger showing the choice, opening the list
+// of brokers or the sets window.
 function filterDropdownTriggerHtml(which) {
   return '<div onclick="openFilter' + which + 'Picker()" '
     + 'style="cursor:pointer;background:var(--bg);border:1px solid var(--border);color:var(--bright);font-family:var(--font);font-size:13px;padding:7px 8px;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;user-select:none">'
@@ -10123,18 +10170,23 @@ function filterDropdownTriggerHtml(which) {
     + '</div>';
 }
 function openFilterBrokerPicker() {
-  openDictWindow('broker', { get: function() { return window._filterBrokerVal; }, set: selectFilterBroker }, 'FILTER');
+  openDictWindow('broker', { get: function() { return window._filterBrokerVal; }, set: selectFilterBroker, chooseOnly: true }, 'FILTER');
 }
 function openFilterSetPicker() { openPositionSetsModalGlobal('filter'); }
+// The same words in the field and in its list. For a set, "any" would read as
+// the union of all sets, and "none" as tickers in no set.
+var FILTER_NO_SET = '&mdash; not applied &mdash;';
+function filterBrokerLabel(v) {
+  return !v ? '&mdash; any &mdash;' : v === FILTER_NO_BROKER ? PICK_NONE : escHtml(v);
+}
 function filterDropdownLabel(which) {
   if (which === 'Broker') {
-    return window._filterBrokerVal
-      ? window._filterBrokerVal.replace(/</g, '&lt;')
-      : '<span style="color:var(--dim)">&mdash;</span>';
+    var b = window._filterBrokerVal;
+    return b ? filterBrokerLabel(b) : '<span style="color:var(--dim)">' + filterBrokerLabel('') + '</span>';
   }
   var sid = window._filterSetVal;
   var set = sid ? getPositionSets(ALL_POSITIONS_CTX).find(function(s) { return s.id === sid; }) : null;
-  return set ? set.name.replace(/</g, '&lt;') : '<span style="color:var(--dim)">&mdash;</span>';
+  return set ? escHtml(set.name) : '<span style="color:var(--dim)">' + FILTER_NO_SET + '</span>';
 }
 // The app's dark dropdown menu, in place of a native <select>, whose mobile
 // popup is oversized and off-theme.
@@ -12654,6 +12706,7 @@ loadCloudDirty();
 loadLocal();
 loadDicts();
 migrateDicts();
+assignMissingBrokers();
 loadAllPositionSetsLS();
 cashPortfolios = getCashPortfolios();
 // Opening from a notification: land on the view it names instead of wherever

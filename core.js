@@ -224,6 +224,30 @@ function stripTradeFieldsFromZeroQty() {
   if (changed) savePortfolios();
 }
 
+// One-time migration: a lot without a broker used to count as the default
+// broker's, so moving the default silently moved those lots. Each now gets the
+// broker it was shown under — the default at this moment — written on it.
+// Watch lots (qty 0) have no broker and stay so. Unlike the migrations above it
+// must not repeat: from here on a lot may have no broker on purpose. So the
+// data carries a mark, brokersAssigned, in the cloud record and in backups; a
+// record without it (an old backup, a device not updated yet) is migrated when
+// loaded. Needs the dictionaries, so at startup it runs after loadDicts.
+var _brokersAssigned = false;
+function assignMissingBrokers() {
+  if (_brokersAssigned) return;
+  var def = getDefaultBroker();
+  if (def) {
+    Object.keys(portfolios).forEach(function(pid) {
+      (portfolios[pid].positions || []).forEach(function(pos) {
+        if (!pos.broker && pos.qty !== 0) pos.broker = def;
+      });
+    });
+    savePortfolios();
+  }
+  _brokersAssigned = true;
+  saveDicts();
+}
+
 // Migration: copy ticker-level market metadata (plus current/currency, active
 // positions only) from positions into tickerData. Idempotent — only fills a
 // tickerData field that's absent, so repeated runs (startup + after each cloud
@@ -468,7 +492,7 @@ function setTickerAttr(ticker, field, val) {
 
 // Raw grouping value for the "simple" ticker-level rubrics — category, region,
 // sector. These are the only rubrics routed here; currency/exchange/broker/isin
-// need special handling (fallbacks, 'default' label, ISIN→country) and are
+// need special handling (fallbacks, ISIN→country) and are
 // resolved by dedicated branches at the analytics call sites instead.
 function rubricRawValue(p, rubric) {
   return getTickerAttr(p.ticker, rubric);
@@ -663,21 +687,14 @@ function getCurrency() {
   var code = p.currencyCode || 'USD';
   return CURRENCY_SYMBOLS[code] || code;
 }
+// The default broker is what a new lot starts with, nothing more: a lot's own
+// broker is only ever what's written on it (see assignMissingBrokers).
 function getDefaultBroker() {
   if (_defaultBroker && brokerDict.indexOf(_defaultBroker) !== -1) return _defaultBroker;
   return brokerDict[0] || null;
 }
 function getPositionBroker(p) {
-  return p.broker || getDefaultBroker();
-}
-
-// Broker as shown to the user. A broker only means something for an actual
-// trade: with qty != 0 an unset broker falls back to the current default,
-// while a qty=0 (observe-only) position has no broker at all — callers render
-// a dash. Display only; filters and grouping keep using getPositionBroker.
-function getPositionBrokerDisplay(p) {
-  if (!p || p.qty === 0) return null;
-  return getPositionBroker(p);
+  return (p && p.broker) || null;
 }
 
 // ── Local storage primitives ─────────────────────────────────────
@@ -727,6 +744,10 @@ function saveDicts() {
   try {
     if (_defaultBroker) localStorage.setItem('pt_default_broker', _defaultBroker);
     else localStorage.removeItem('pt_default_broker');
+  } catch(e) {}
+  try {
+    if (_brokersAssigned) localStorage.setItem('pt_brokers_assigned', '1');
+    else localStorage.removeItem('pt_brokers_assigned');
   } catch(e) {}
 }
 function addToDict(dict, value) {
@@ -916,6 +937,10 @@ function filterActive() {
 function filterActiveForSummary(isRealized) {
   return !!activeFilter;
 }
+// The filter's broker value for lots that have none; no broker at all in the
+// filter means any.
+var FILTER_NO_BROKER = '__none__';
+
 // Pure filter: reduce a position array to the filter's SET, with NO context
 // gate. Each active condition is a FULL predicate — including its own base
 // requirement — and predicates combine by AND (a position must satisfy every
@@ -951,7 +976,7 @@ function filterPositions(posns) {
     }
     if (activeFilter.broker) {
       if (!(p.qty !== 0)) return false;
-      if (getPositionBroker(p) !== activeFilter.broker) return false;
+      if ((getPositionBroker(p) || FILTER_NO_BROKER) !== activeFilter.broker) return false;
     }
     return true;
   });
@@ -969,12 +994,14 @@ function hasActiveFilter() {
 // ── Position aggregation & market totals ────────────────────────
 // Data transforms that prepare positions for the views (group by ticker,
 // weighted-average an aggregate, sum a market total in USD). No rendering.
-function aggregatePositions(posns) {
+// `byBroker` keeps a ticker's lots at different brokers apart — for the CSV
+// export, where a row has one broker.
+function aggregatePositions(posns, byBroker) {
   // Group key is ticker + currency (not ticker alone). In one portfolio a
   // ticker has a single currency so this is identical to grouping by ticker;
   // across portfolios it stops two lots of the same ticker in different
   // currencies from being blended into one nonsensical weighted-average entry.
-  function keyOf(p) { return p.ticker + '|' + getPositionCurrencyCode(p); }
+  function keyOf(p) { return p.ticker + '|' + getPositionCurrencyCode(p) + (byBroker ? '|' + (getPositionBroker(p) || '') : ''); }
 
   // Build maps: active by key, sold by key; qty=0 kept as-is
   var activeMap = {}, soldMap = {};
@@ -1255,6 +1282,7 @@ function loadDicts() {
   try { cashCatDict = JSON.parse(localStorage.getItem('pt_cash_cat_dict')) || []; } catch(e) { cashCatDict = []; }
   try { brokerDict = JSON.parse(localStorage.getItem('pt_broker_dict')) || []; } catch(e) { brokerDict = []; }
   try { _defaultBroker = localStorage.getItem('pt_default_broker') || null; } catch(e) { _defaultBroker = null; }
+  try { _brokersAssigned = localStorage.getItem('pt_brokers_assigned') === '1'; } catch(e) { _brokersAssigned = false; }
 }
 function countPositionsWithBroker(broker) {
   var n = 0;
